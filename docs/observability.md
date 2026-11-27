@@ -178,7 +178,11 @@ Dashboard-Worker-emitted (v1, Phase 8):
 | `fluxtube_backup_last_success_seconds` | Unix seconds of the last successful backup.                                                                                                    |
 | `fluxtube_backup_size_bytes`           | Size of the last successful backup payload.                                                                                                    |
 
-All metrics ship with resource attributes `service.name` (`fluxtube` for sync, `fluxtube-dashboard` for dashboard), `service.namespace=production`, `service.version=<VERSION>`, `service.instance.id=<run_id>` — plus `instance_id=<var.instance_id>` (Phase 8) so a single Grafana stack can filter by FluxTube instance via the dashboards' `instance_id` template variable. The Loki stream carries the same `instance_id` label.
+All metrics ship with resource attributes `service.name` (`fluxtube` for sync, `fluxtube-dashboard` for dashboard), `service.namespace=production`, `service.version=<VERSION>`, `service.instance.id` and `run_id`, plus `instance_id=<var.instance_id>` so a single Grafana stack can filter by FluxTube instance via the dashboards' `instance_id` template variable. The Loki stream carries the same `instance_id` label.
+
+`service.instance.id` is **stable**: the Worker's name, `fluxtube-<instance_id>-sync` or `fluxtube-<instance_id>-dashboard`. Mimir turns it into the Prometheus `instance` label, so each gauge is one series per instance (per label set) across runs, and `quantile_over_time` / `sum_over_time` / `count_over_time` aggregate across runs as written. The per-invocation UUID ships as the `run_id` resource attribute instead; like every non-`service.*` resource attribute it lands on `target_info`, not on the metric series. To find the metrics of one run, take the `run_id` from a Loki line and join on `target_info{run_id="<uuid>"}`, or narrow the time range to that run's timestamp.
+
+Through v1.2.4, `service.instance.id` was the run id, so every run produced its own single-sample series. Data from before the change still has that shape. Write rules and panels with an outer aggregation (`sum by (instance_id)` over `sum_over_time` / `count_over_time`, `max by (…)` over `max_over_time`) anyway: those are correct for both shapes and for a deploy that changes the `instance` label. Quantiles are the exception: `quantile_over_time` needs many samples in one series, which only the stable shape has. Over per-run series it returns each run's own value, so a quantile over a window that still holds pre-change data reads as a maximum until the window has passed.
 
 ### PromQL recipes
 
@@ -220,13 +224,13 @@ A failed OTLP push logs `otlp_push_failed` at warn level (via `console.warn` dir
 
 ### Cost
 
-Free tier: 10k active metrics / month, 14-day retention. FluxTube emits 11 metrics with a tiny label cardinality (`outcome` × 4 values + per-`run_id` resource attributes). Well within budget.
+Free tier: 10k active metrics / month, 14-day retention. FluxTube emits 11 metrics with a tiny label cardinality (`outcome` × 4 values, one `instance` per Worker). The per-run `run_id` lives on `target_info` only. Well within budget.
 
 ### Deployment correlation
 
 Every `deploy-sync.yml` run pushes one OTLP signal to Grafana Cloud so you can ask "did that error spike start after the last deploy?" without leaving the dashboard:
 
-**OTLP metric** — `fluxtube.deploys` (gauge value 1, labeled `outcome ∈ {success, failure}`, `sha`, `actor`) and `fluxtube.deploy.duration_seconds`. Same OTLP endpoint as the Worker run metrics; queryable in PromQL as `fluxtube_deploys` / `fluxtube_deploy_duration_seconds`. Resource attribute `service.instance.id=gh-run-<id>` is distinct from the Worker's `service.instance.id=<run-uuid>`, so queries can scope to either.
+**OTLP metric** — `fluxtube.deploys` (gauge value 1, labeled `outcome ∈ {success, failure}`, `sha`, `actor`) and `fluxtube.deploy.duration_seconds`. Same OTLP endpoint as the Worker run metrics; queryable in PromQL as `fluxtube_deploys` / `fluxtube_deploy_duration_seconds`. Resource attribute `service.instance.id=gh-run-<id>` is distinct from the Workers' `service.instance.id=fluxtube-<instance_id>-<worker>`, so queries can scope to either.
 
 The step is `if: always()` so failed deploys also register, and it's fire-and-forget — a Grafana outage logs `::warning::` and the deploy job keeps going. Reuses the existing `GRAFANA_OTLP_URL/USER/TOKEN`; no extra credentials, no service accounts.
 

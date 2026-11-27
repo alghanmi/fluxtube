@@ -244,7 +244,7 @@ export async function scheduledHandler(
   ctx: ExecutionContext,
 ): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
-  const metrics = buildMetricsSink(env);
+  const metrics = buildMetricsSink(env, crypto.randomUUID());
   try {
     const result = await generateBackup(env, new Date());
     await new ConfigRepo(env.DB).setPlain('backup_last_success_at', String(now), now);
@@ -263,7 +263,10 @@ export async function scheduledHandler(
 
 // ─── Metrics helpers ─────────────────────────────────────────────────────
 
-function buildMetricsSink(env: Env): MetricsSink | undefined {
+// `service.instance.id` is stable (the Worker's name) so each backup gauge
+// is one series per instance across nights; the per-invocation id rides
+// along as the `run_id` resource attribute (on `target_info`).
+function buildMetricsSink(env: Env, runId: string): MetricsSink | undefined {
   if (!env.GRAFANA_OTLP_URL || !env.GRAFANA_OTLP_USER || !env.GRAFANA_OTLP_TOKEN) {
     return undefined;
   }
@@ -275,8 +278,10 @@ function buildMetricsSink(env: Env): MetricsSink | undefined {
       resourceAttributes: {
         'service.name': 'fluxtube-dashboard',
         'service.namespace': 'production',
+        'service.instance.id': `fluxtube-${env.INSTANCE_ID ?? 'unknown'}-dashboard`,
         'service.version': VERSION,
         instance_id: env.INSTANCE_ID ?? 'unknown',
+        run_id: runId,
       },
     },
     (event, fields) =>
