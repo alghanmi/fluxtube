@@ -24,6 +24,8 @@ On each cron tick (every 30 minutes by default):
 
 Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothing could be added, the listing is skipped to save quota. Pass 2 runs on every scheduled run by default. Set the `pass2_every_n_runs` Terraform input (the `PASS2_EVERY_N_RUNS` binding) to `N` to run it on every Nth run instead: on the default `*/30` schedule, `4` notices a video you removed within 2 hours instead of 30 minutes, for about a quarter of Pass 2's list quota. A manual `POST /sync` always runs Pass 2.
 
+Each mapping can skip YouTube Shorts: Pass 1 marks a Short read in Miniflux instead of adding it. Shorts are detected from `/shorts/` links only; a Short linked as a normal watch URL is still added. In the dashboard, the **Skip Shorts** toggle sits on each mapping row (and in the row's edit card); like any mapping edit, it takes effect when you press **Save changes**.
+
 Pass 1 only adds and Pass 2 only removes. FluxTube never deletes from a playlist: you removing a video is the signal. [`docs/architecture.md`](./docs/architecture.md) covers the algorithm, the quota budget, dual-mode config, encryption at rest and backups.
 
 ## Architecture

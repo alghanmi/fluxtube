@@ -652,6 +652,8 @@ button.danger:hover {
 
 .me-row-caption {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   color: var(--color-fg-subtle);
   font-family: var(--font-mono);
@@ -660,10 +662,28 @@ button.danger:hover {
   letter-spacing: 0.1em;
 }
 
-.me-row-caption-tag {
-  padding: 1px var(--space-2);
-  border: 1px solid var(--color-line-strong);
+.me-row-shorts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--color-fg);
+  cursor: pointer;
+}
+
+.me-row-shorts input {
+  width: auto;
+  margin: 0;
+  cursor: pointer;
+}
+
+.me-row-shorts input:checked + span {
   color: var(--color-amber);
+}
+
+.me-row-shorts-hint {
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .me-row-inline-err {
