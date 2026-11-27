@@ -195,6 +195,28 @@ export function emitRunMetrics(
 }
 
 /**
+ * Push `fluxtube.build.info` = 1, labelled with the Worker (`service`) and
+ * the release it is running (`version`). `service.version` alone is a
+ * resource attribute, which lands on `target_info` rather than on a metric
+ * series, so it cannot be compared against `fluxtube_deploys{version}` or
+ * across Workers. This gauge can.
+ */
+export function emitBuildInfo(
+  sink: MetricsSink,
+  service: 'sync' | 'dashboard',
+  version: string,
+  ts: Date,
+  commonAttributes: Record<string, string>,
+): void {
+  sink.push({
+    name: 'fluxtube.build.info',
+    value: 1,
+    ts,
+    attributes: { ...commonAttributes, service, version },
+  });
+}
+
+/**
  * Same as a `RunSummary` from sync.ts. Re-declared here to keep this
  * module free of imports from the sync core so it can be unit-tested
  * without dragging in D1 / Worker globals.

@@ -42,7 +42,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Number of FluxTube runs broken down by outcome (success / fatal_invalid_grant / fatal_quota_exhausted / fatal_other). Each run pushes one fluxtube_runs sample; this stacks the sum over the panel's window.",
+      "description": "Number of FluxTube runs broken down by outcome (success / fatal_config / fatal_invalid_grant / fatal_quota_exhausted / fatal_other). fatal_config is a run that could not load its runtime config. Each run pushes one fluxtube_runs sample; this stacks the sum over the panel's window.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -986,6 +986,108 @@
       "title": "Log volume per day",
       "type": "timeseries",
       "interval": "1h"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "The release each Worker reported over the last 25 hours, and when it last reported it. Each row is one (instance, Worker, version). After a deploy, the sync Worker's new version appears within one cron period and the old row stops updating; the dashboard Worker reports once a night from its backup cron, so its row can lag a deploy by up to a day. Two versions with recent timestamps for one instance means the Workers have drifted apart. Source: fluxtube_build_info (value 1, labels service and version).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last reported"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      },
+      "id": 12,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": ["sum"],
+          "countRows": false,
+          "fields": ""
+        },
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Last reported",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "1000 * max by (instance_id, service, version) (max_over_time(timestamp(fluxtube_build_info{instance_id=~\"$instance_id\"})[25h:5m]))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Reported versions",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "instance_id": 0,
+              "service": 1,
+              "version": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "instance_id": "Instance",
+              "service": "Worker",
+              "version": "Version",
+              "Value": "Last reported"
+            }
+          }
+        }
+      ],
+      "type": "table"
     }
   ],
   "refresh": "30s",

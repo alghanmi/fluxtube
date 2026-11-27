@@ -87,7 +87,7 @@ An insert failure is classified by `error.errors[0].reason`, never by the status
 | `videoNotFound` (404), `forbidden` (403)                                                                                                           | `VideoUnavailableError`: the video is deleted, private or blocked. `miniflux.markRead([entry.id])`, log `skipped_unavailable`.                                                                                                                   |
 | anything else: `playlistItemsNotAccessible`, `playlistNotFound`, `playlistOperationUnsupported`, a 400 request error, an unknown or missing reason | Entry error: log `entry_processing_failed`, count `entry_errors`, leave the entry unread. The next run retries it.                                                                                                                               |
 
-`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows. A fatal run still pushes `fluxtube.runs` (with the fatal outcome) and `fluxtube.quota.used` (the units spent before it failed).
+`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows. A fatal run still pushes `fluxtube.runs` (with the fatal outcome) and `fluxtube.quota.used` (the units spent before it failed). A cron run whose runtime config fails to load (`sync_config_load_failed`) pushes `fluxtube.runs{outcome="fatal_config"}` before it rethrows, so it counts as a failing run rather than a gap.
 
 ### Pass 2 — detect removals across all tracked playlists
 
@@ -290,7 +290,10 @@ When `GRAFANA_LOKI_URL` / `_USER` / `_TOKEN` are set, every line is also fanned 
 
 - Buffered in memory during the run.
 - Flushed via `ctx.waitUntil(fetch(...))` at end-of-run (success **or** fatal). A background `POST /sync` returns 202 before its run has finished, so it flushes again when that run settles; the metric sink follows the same rule.
-- One stream per invocation, labels `{app: "fluxtube", env: "production", run_id: "<uuid>"}`.
+- One stream per invocation, labels `{app: "fluxtube", service: "sync", env: "production", instance_id, version, run_id: "<uuid>"}`.
+
+The dashboard Worker uses a copy of the same logger and sink (`workers/dashboard/src/logger.ts`, `logsink.ts`, wired per request in `request_log.ts`) with `service: "dashboard"` and no `run_id`. It logs an audit trail of admin actions: passkey and recovery outcomes, backup runs and restores, Miniflux instance, mapping and config edits, and the YouTube OAuth outcome. See `docs/observability.md` → _Dashboard Worker events_.
+
 - Fire-and-forget; a Loki outage logs `loki_push_failed` at warn and never affects the sync.
 
 See `docs/observability.md` for query examples.
