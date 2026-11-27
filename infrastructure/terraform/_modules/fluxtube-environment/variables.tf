@@ -12,7 +12,7 @@ variable "cloudflare_account_id" {
 # is disambiguable.
 
 variable "instance_id" {
-  description = "Multi-instance identifier — becomes the prefix for every resource name (e.g. \"alghanmi\" → \"fluxtube-alghanmi-sync\")."
+  description = "Multi-instance identifier — becomes the prefix for every resource name (e.g. \"example\" → \"fluxtube-example-sync\")."
   type        = string
 
   validation {
@@ -145,7 +145,7 @@ variable "backup_retention_days" {
 # ── Observability (unchanged from v0) ────────────────────────────────────────
 
 variable "grafana_loki_url" {
-  description = "Grafana Cloud Loki base URL (e.g. https://logs-prod-006.grafana.net). Empty disables log shipping."
+  description = "Grafana Cloud Loki base URL (e.g. https://logs-prod-<n>.grafana.net). Empty disables log shipping."
   type        = string
   default     = ""
 }
