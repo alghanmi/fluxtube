@@ -1,0 +1,48 @@
+{
+  "uid": "fluxtube-missed-runs",
+  "title": "FluxTube — missed sync runs",
+  "condition": "B",
+  "data": [
+    {
+      "refId": "A",
+      "datasourceUid": "${DS_PROMETHEUS}",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 21600,
+        "to": 0
+      },
+      "model": {
+        "refId": "A",
+        "expr": "sum by (instance_id) (count_over_time(fluxtube_runs[6h]))",
+        "instant": true
+      }
+    },
+    {
+      "refId": "B",
+      "datasourceUid": "-100",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "model": {
+        "refId": "B",
+        "type": "math",
+        "expression": "$A < 10"
+      }
+    }
+  ],
+  "noDataState": "Alerting",
+  "execErrState": "Error",
+  "for": "30m",
+  "annotations": {
+    "summary": "Fewer sync runs than expected reported a result in the last 6 hours.",
+    "description": "Every sync run that finishes, successfully or not, reports one `fluxtube_runs` point when it ends. A shortfall means runs that never reported: (1) the invocation was killed before it finished, most often for exceeding its CPU limit (visible only in Cloudflare's Workers analytics: dashboard → Workers → the sync Worker → Metrics, or the GraphQL Analytics API, `workersInvocationsAdaptive` with `status = exceededCpu`); (2) the Cron Trigger did not fire (check the trigger in the Cloudflare dashboard and the Worker's deploy state); (3) the metrics push failed (look for `otlp_push_failed` in `wrangler tail`). The threshold assumes the default `*/30 * * * *` schedule, which produces 12 runs in 6 hours, and leaves room for two misses; scale it if your `cron_schedule` differs. `noDataState` is `Alerting` on purpose: an instance that reports nothing for 6 hours has missed every run. That case fires without an `instance_id` label."
+  },
+  "labels": {
+    "app": "fluxtube",
+    "severity": "warning",
+    "instance_id": "{{ $labels.instance_id }}"
+  },
+  "isPaused": false
+}
