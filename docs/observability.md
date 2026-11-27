@@ -212,9 +212,8 @@ sum_over_time(fluxtube_quota_used[24h])
 # p99 run duration over the last 6h
 quantile_over_time(0.99, fluxtube_run_duration_seconds[6h])
 
-# Pass 2 not draining: D1 rows missing from playlist, with no mark-reads in the same window
-# (combine with a Loki query — Grafana can render side-by-side)
-sum_over_time(fluxtube_items_marked_read[2h]) == 0
+# Removals the user made that Pass 2 has not finished processing
+max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals[2h]))
 ```
 
 ### Dashboard
@@ -284,15 +283,15 @@ When in doubt: "go/no-go right now" → Healthchecks. "Has X been weird over tim
 
 One file per rule under `docs/grafana/alerts/`. Each rule has `for: 15m` debounce and tags `app=fluxtube, severity=warning`, except **Backup missing** (`for: 30m`, `severity=critical`). Notification policy → your default email/integration.
 
-| Alert                        | PromQL                                                                                                                          | When it triggers                                                                                                                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Pass 2 not draining**      | `sum_over_time(fluxtube_items_marked_read[3h]) == 0 AND sum_over_time(fluxtube_runs{outcome="success"}[3h]) > 3`                | 3+ successful runs in 3h but zero mark-reads — backlog clearing has stopped. Audit endpoint is the next debugging step.                                                                                        |
-| **Sustained Pass 1 errors**  | `sum_over_time(fluxtube_errors_entry[1h]) > 3`                                                                                  | More than 3 per-entry failures in 1h. Usually transient (YouTube rate limiting, weird entry shapes) — sustained means investigate.                                                                             |
-| **Sustained Pass 2 errors**  | `sum_over_time(fluxtube_errors_removal[1h]) > 2`                                                                                | More than 2 per-row removal failures in 1h. The mark-read-then-delete order means retries should self-heal; sustained means they aren't.                                                                       |
-| **Quota burn rate too high** | `sum_over_time(fluxtube_quota_used[24h]) > 8000`                                                                                | Cumulative daily quota approaching the 10k cap. Softer trend warning to the per-run `quota_exhausted` Healthchecks alert.                                                                                      |
-| **Run duration regression**  | `quantile_over_time(0.95, fluxtube_run_duration_seconds[6h]) > 25`                                                              | p95 wall time within 5s of the 30s Worker cap. Upstream slowness or backlog explosion.                                                                                                                         |
-| **Worker CPU time exceeded** | `sum by (instance_id) (rate(workers_cpu_time_exceeded_total[15m])) > 0`                                                         | Cloudflare is killing invocations of the sync or dashboard Worker for running out of CPU time. Needs Cloudflare's Workers metrics in the stack; with no such series the rule stays silent (`noDataState: OK`). |
-| **Backup missing**           | `absent_over_time(fluxtube_backup_runs_total{outcome="success"}[7d])`, per instance against `fluxtube_runs` (see the rule file) | No successful backup in 7 days for an instance that is still syncing, or no successful backup and no sync runs anywhere. An absence rule: an empty result means healthy, so `noDataState` is `OK`.             |
+| Alert                        | PromQL                                                                                                                          | When it triggers                                                                                                                                                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pass 2 removals pending**  | `max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals[2h])) > 0`, `for: 1h`                                      | The user removed videos and Pass 2 has not finished processing them (mark read, then delete the D1 row) for over an hour. Zero mark-reads alone is not a failure: the user may simply have removed nothing. Check Loki for `removal_processing_failed`. |
+| **Sustained Pass 1 errors**  | `sum_over_time(fluxtube_errors_entry[1h]) > 3`                                                                                  | More than 3 per-entry failures in 1h. Usually transient (YouTube rate limiting, weird entry shapes) — sustained means investigate.                                                                                                                      |
+| **Sustained Pass 2 errors**  | `sum_over_time(fluxtube_errors_removal[1h]) > 2`                                                                                | More than 2 per-row removal failures in 1h. The mark-read-then-delete order means retries should self-heal; sustained means they aren't.                                                                                                                |
+| **Quota burn rate too high** | `sum_over_time(fluxtube_quota_used[24h]) > 8000`                                                                                | Cumulative daily quota approaching the 10k cap. Softer trend warning to the per-run `quota_exhausted` Healthchecks alert.                                                                                                                               |
+| **Run duration regression**  | `quantile_over_time(0.95, fluxtube_run_duration_seconds[6h]) > 25`                                                              | p95 wall time within 5s of the 30s Worker cap. Upstream slowness or backlog explosion.                                                                                                                                                                  |
+| **Worker CPU time exceeded** | `sum by (instance_id) (rate(workers_cpu_time_exceeded_total[15m])) > 0`                                                         | Cloudflare is killing invocations of the sync or dashboard Worker for running out of CPU time. Needs Cloudflare's Workers metrics in the stack; with no such series the rule stays silent (`noDataState: OK`).                                          |
+| **Backup missing**           | `absent_over_time(fluxtube_backup_runs_total{outcome="success"}[7d])`, per instance against `fluxtube_runs` (see the rule file) | No successful backup in 7 days for an instance that is still syncing, or no successful backup and no sync runs anywhere. An absence rule: an empty result means healthy, so `noDataState` is `OK`.                                                      |
 
 ### Importing the rules
 
@@ -329,6 +328,15 @@ It needs `GRAFANA_API_URL` and `GRAFANA_API_TOKEN` in the environment, so it run
 - Notification policies (the routing tree that maps labels → contact points) — also org-wide.
 - Folders — operator creates the `fluxtube` folder once (see **Setup**); script doesn't touch folder lifecycle.
 - Datasources — already configured in Grafana Cloud; the script reads their UIDs but doesn't write them.
+- **Deleting alert rules.** The script only creates and updates. When a rule file is removed from `docs/grafana/alerts/`, its rule stays in Grafana, still evaluating, until you delete it. See **Retired rules** below.
+
+### Retired rules
+
+Delete these from Grafana once the release that removed them is deployed (Alerting → Alert rules → the rule → Delete, or `DELETE /api/v1/provisioning/alert-rules/<uid>` with the same token `sync-grafana` uses):
+
+| uid                           | Replaced by                       | Why                                                                      |
+| ----------------------------- | --------------------------------- | ------------------------------------------------------------------------ |
+| `fluxtube-pass2-not-draining` | `fluxtube-pass2-pending-removals` | Fired whenever the user removed nothing for 3 h, which is not a failure. |
 
 ### Setup (one-time)
 
