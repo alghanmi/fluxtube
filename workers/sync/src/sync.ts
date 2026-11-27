@@ -1,5 +1,10 @@
 import { extractVideo } from './config';
-import { FatalError, MinifluxEntryNotFoundError, VideoUnavailableError } from './types';
+import {
+  FatalError,
+  MinifluxEntryNotFoundError,
+  PlaylistFullError,
+  VideoUnavailableError,
+} from './types';
 import type { CategoryPlaylistMapping, PlaylistItemRef } from './types';
 import type { MinifluxClient } from './miniflux';
 import type { YouTubeClient } from './youtube';
@@ -32,9 +37,16 @@ export interface RunSummary {
   /**
    * Mapped pairs Pass 1 skipped entirely this run (category missing in
    * Miniflux, unread listing failed, or the playlist listing failed), plus
-   * tracked playlists Pass 2 skipped (listing or D1 read failed).
+   * tracked playlists Pass 2 skipped (listing or D1 read failed), plus pairs
+   * whose playlist YouTube reported full.
    */
   pairs_skipped: number;
+  /**
+   * Distinct playlists YouTube refused an insert into because they hold the
+   * maximum number of items. Their pairs stop inserting for the rest of the
+   * run and their entries stay unread.
+   */
+  playlist_full: number;
   /**
    * Unread entries whose URL is not a YouTube video. Left unread (the user
    * may want to read them in Miniflux), so the same entries are counted
@@ -76,6 +88,7 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
     entry_errors: 0,
     removal_errors: 0,
     pairs_skipped: 0,
+    playlist_full: 0,
     skipped_not_youtube: 0,
     playlist_lists_skipped: 0,
     pass2_ran: false,
@@ -147,8 +160,20 @@ export async function runSync(
     return ids;
   }
 
+  // Playlists YouTube reported full this run. No insert into them can
+  // succeed, so later pairs mapped to the same playlist are skipped too.
+  const fullPlaylists = new Set<string>();
+
   // ── Pass 1: add new videos ────────────────────────────────────────────────
   for (const pair of mapping) {
+    if (fullPlaylists.has(pair.playlistId)) {
+      logger.debug('pair_skipped_playlist_full', {
+        category: pair.category,
+        playlist_id: pair.playlistId,
+      });
+      counts.pairs_skipped++;
+      continue;
+    }
     const categoryId = categoryIdByName.get(pair.category);
     if (categoryId === undefined) {
       logger.warn('miniflux_category_not_found', {
@@ -330,6 +355,22 @@ export async function runSync(
           playlist_item_id: item.playlistItemId,
         });
       } catch (err) {
+        if (err instanceof PlaylistFullError) {
+          // About the playlist, not the video: leave this and every remaining
+          // entry of the pair unread, and retry on a later run once the user
+          // has made room.
+          fullPlaylists.add(pair.playlistId);
+          counts.playlist_full++;
+          counts.pairs_skipped++;
+          logger.error('playlist_full', {
+            playlist_id: pair.playlistId,
+            category: pair.category,
+            entry_id: entry.id,
+            video_id: videoId,
+            hint: "The playlist holds YouTube's maximum number of items. Remove watched videos to make room; entries stay unread until then.",
+          });
+          break;
+        }
         if (err instanceof VideoUnavailableError) {
           try {
             await miniflux.markRead([entry.id]);

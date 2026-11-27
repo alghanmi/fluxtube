@@ -5,8 +5,9 @@
  * With `PASS2_EVERY_N_RUNS = N` and a cron that fires every `M` minutes, the
  * schedule is cut into `M`-minute slots counted from the Unix epoch, and
  * Pass 2 runs in every slot whose index is a multiple of `N`. On the default
- * `*\/30` schedule with N = 4, that is the runs at 00:00, 02:00, 04:00 …
- * UTC, so a removal is noticed within 2 hours instead of 30 minutes.
+ * `*\/30` schedule with N = 4 (the default), that is the runs at 00:00,
+ * 02:00, 04:00 … UTC, so a removal is noticed within 2 hours. N = 1 runs
+ * Pass 2 on every run.
  *
  * The interval is read from the cron expression. Only the uniform form
  * `*\/M * * * *` (M dividing 60), or `* * * * *`, has a well-defined slot
@@ -23,14 +24,21 @@ export interface Pass2Decision {
 }
 
 /**
+ * Pass 2 cadence when `PASS2_EVERY_N_RUNS` is not set: every 4th scheduled
+ * run, which on the default `*\/30` cron is once every 2 hours.
+ */
+export const DEFAULT_PASS2_EVERY_N_RUNS = 4;
+
+/**
  * Parse the `PASS2_EVERY_N_RUNS` binding. Missing, empty, non-integer or
- * < 1 all mean 1 (every run), so a bad value can only cost quota, never
- * stop removals from being detected.
+ * < 1 all mean the default, so a bad value can only delay removal
+ * detection by the default interval, never stop it. Set "1" to run Pass 2
+ * on every run.
  */
 export function parseEveryN(raw: string | undefined): number {
-  if (raw === undefined || raw.trim() === '') return 1;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_PASS2_EVERY_N_RUNS;
   const n = Number(raw.trim());
-  return Number.isInteger(n) && n >= 1 ? n : 1;
+  return Number.isInteger(n) && n >= 1 ? n : DEFAULT_PASS2_EVERY_N_RUNS;
 }
 
 /**
