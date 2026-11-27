@@ -650,6 +650,19 @@ button.danger:hover {
   color: var(--color-fg);
 }
 
+/* Touch and coarse-pointer devices have no hover to reveal the row
+   actions, so they stay visible there, at a 44×44 px touch target
+   (WCAG 2.5.5). Desktop keeps the hover / focus-within reveal above. */
+@media (hover: none), (pointer: coarse) {
+  .me-row-actions {
+    opacity: 1;
+  }
+  .me-row-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .me-row-caption {
   display: flex;
   flex-wrap: wrap;
