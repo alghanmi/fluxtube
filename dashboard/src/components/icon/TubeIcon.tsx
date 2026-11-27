@@ -1,9 +1,16 @@
 /**
  * TubeIcon — the Phase 10 icon set for the FluxTube dashboard.
  *
- * Fourteen glyphs, one component. SVG paths + color mapping are ported
+ * One component, one glyph per name. SVG paths + color mapping are ported
  * verbatim from the design bundle's TubeIcon.dc.html; do not edit paths
  * without updating the source-of-truth handoff artifact.
+ *
+ * `edit` is the one exception: the bundle has no edit glyph, and the
+ * mapping row's edit button had borrowed `save` (an arrow into a tray),
+ * which reads as "download". The pencil is drawn in this repository to
+ * the bundle's rules: 24×24 viewBox, 1.6 stroke, round caps and joins,
+ * single colour, no more than five strokes. It ships under the
+ * repository's MIT licence like the rest of the set.
  *
  * Colors flow through the dashboard's CSS variables so token changes
  * (`--color-*` in `global.css`) propagate automatically. The amber
@@ -25,6 +32,7 @@ export type TubeIconName =
   | 'playlist-node'
   | 'flow-line'
   | 'save'
+  | 'edit'
   | 'discard'
   | 'add'
   | 'remove'
@@ -74,6 +82,7 @@ function resolveMainColor(name: TubeIconName, variant: TubeIconVariant): string 
   if (name === 'backup-stale') return T.inkMuted;
   if (
     name === 'save' ||
+    name === 'edit' ||
     name === 'discard' ||
     name === 'add' ||
     name === 'remove' ||
@@ -165,6 +174,20 @@ function renderGlyph(name: TubeIconName, main: string) {
             strokeLinejoin="round"
           />
           <path d="M5 18.5 L19 18.5" stroke={main} strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      );
+    case 'edit':
+      return (
+        <>
+          <path
+            d="M15 5.5 L18.5 9 L9 18.5 L5 19 L5.5 15 Z"
+            stroke={main}
+            strokeWidth="1.6"
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path d="M12.8 7.7 L16.3 11.2" stroke={main} strokeWidth="1.6" strokeLinecap="round" />
         </>
       );
     case 'discard':
