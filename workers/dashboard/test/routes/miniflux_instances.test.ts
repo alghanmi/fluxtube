@@ -397,7 +397,7 @@ describe('DELETE /api/miniflux/instances/:id', () => {
       updatedAt: 1,
     });
 
-    // vitest-pool-workers D1 sometimes disables FK by default; the schema
+    // vitest-plugin D1 sometimes disables FK by default; the schema
     // declares ON DELETE CASCADE but the pragma may need explicit enabling.
     await db.prepare('PRAGMA foreign_keys = ON').run();
 

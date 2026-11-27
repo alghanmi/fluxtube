@@ -54,7 +54,7 @@ Pinned versions — don't drift without explicit instruction:
 - **Terraform state:** CF R2 via the S3 backend (fully partial — all values supplied at `terraform init` time)
 - **CI/CD:** GitHub Actions
 - **Versioning & releases:** SemVer 1.x via [release-please](https://github.com/googleapis/release-please) reading Conventional Commits. `bump-minor-pre-major` was dropped when v1.0.0 shipped.
-- **Testing:** Vitest with `@cloudflare/vitest-pool-workers`
+- **Testing:** Vitest with `@cloudflare/vitest-plugin`
 - **Formatting:** Prettier (default, 2-space indent, single quotes)
 - **Linting:** ESLint 10 flat config with `typescript-eslint`
 
@@ -153,7 +153,7 @@ Pinned versions — don't drift without explicit instruction:
     │   │   ├── logger.ts, logsink.ts, metricsink.ts
     │   │   ├── globals.d.ts           # declare const VERSION (--define injected)
     │   │   └── types.ts
-    │   └── test/                      # vitest-pool-workers
+    │   └── test/                      # vitest-plugin
     └── dashboard/
         ├── package.json               # @fluxtube/dashboard
         ├── tsconfig.json
@@ -180,7 +180,7 @@ Pinned versions — don't drift without explicit instruction:
 - **Logging**: One JSON line per significant event. Required fields: `ts`, `level`, `event`, `version`, `instance_id`. No `console.log` outside `logger.ts`.
 - **Versioning surface**: The build-time `VERSION` constant (declared in each Worker's `src/globals.d.ts`) is replaced by wrangler `--define VERSION:'"X.Y.Z"'` at deploy. It stamps every log line, Loki stream label, and OTLP `service.version` resource attribute.
 - **Instance surface**: `INSTANCE_ID` is a plain_text binding on both Workers (set by Terraform from `var.instance_id`). It labels every log line + metric so a single Grafana stack can host multiple FluxTube instances.
-- **Testing**: Vitest with `@cloudflare/vitest-pool-workers`. Mock `fetch` via `vi.stubGlobal`. No live network calls in CI.
+- **Testing**: Vitest with `@cloudflare/vitest-plugin`. Mock `fetch` via `vi.stubGlobal`. No live network calls in CI.
 - **No `any`**. Use `unknown` for external JSON, narrow with type guards.
 - **Terraform**: `terraform fmt -recursive` clean at all times. CI enforces.
 - **No real identifiers in tracked files**: D1 UUID + R2 bucket name in both `wrangler.toml`s are placeholders; Terraform sets the real bindings. No backend bucket name, no account ID, no real instance URL anywhere committed.
