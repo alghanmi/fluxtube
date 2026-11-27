@@ -95,6 +95,19 @@ export async function runSync(
     return items;
   }
 
+  // ── Tracked entry ids per playlist (one D1 query per unique playlist) ────
+  // Pass 1 checks each unread entry against this set in memory rather than
+  // one D1 round trip per entry. Kept current as Pass 1 inserts rows.
+  const trackedCache = new Map<string, Set<number>>();
+
+  async function getTrackedEntryIds(playlistId: string): Promise<Set<number>> {
+    const cached = trackedCache.get(playlistId);
+    if (cached !== undefined) return cached;
+    const ids = await state.entryIdsForPlaylist(playlistId);
+    trackedCache.set(playlistId, ids);
+    return ids;
+  }
+
   // ── Pass 1: add new videos ────────────────────────────────────────────────
   for (const pair of mapping) {
     const categoryId = categoryIdByName.get(pair.category);
@@ -114,6 +127,18 @@ export async function runSync(
       logger.error('miniflux_list_unread_failed', {
         category: pair.category,
         category_id: categoryId,
+        error: errMsg(err),
+      });
+      counts.pairs_skipped++;
+      continue;
+    }
+
+    let tracked: Set<number>;
+    try {
+      tracked = await getTrackedEntryIds(pair.playlistId);
+    } catch (err) {
+      logger.error('state_tracked_ids_failed', {
+        playlist_id: pair.playlistId,
         error: errMsg(err),
       });
       counts.pairs_skipped++;
@@ -181,7 +206,7 @@ export async function runSync(
           continue;
         }
 
-        if (await state.exists(entry.id, pair.playlistId)) {
+        if (tracked.has(entry.id)) {
           counts.skipped_tracked++;
           logger.debug('skipped_tracked', {
             entry_id: entry.id,
@@ -205,6 +230,7 @@ export async function runSync(
             playlistItemId: existingRef.playlistItemId,
             addedAt: now(),
           });
+          tracked.add(entry.id);
           counts.skipped_existing_in_playlist++;
           logger.info('tracked_existing_in_playlist', {
             entry_id: entry.id,
@@ -223,6 +249,7 @@ export async function runSync(
           playlistItemId: item.playlistItemId,
           addedAt: now(),
         });
+        tracked.add(entry.id);
         playlistItemByVideoId.set(videoId, item);
         // Keep the per-run playlist cache consistent with what we just
         // inserted on YouTube — otherwise Pass 2, which reads from the same

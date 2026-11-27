@@ -74,7 +74,7 @@ For each `(category, playlist, skip_shorts?)` in the mapping:
 4. For each entry, parse the URL with `extractVideo(url)` → `{ videoId, isShort } | null`:
    - If parse fails → log `not_a_youtube_url` and continue (channel pages, malformed links, etc.).
    - If `pair.skipShorts && isShort` → `miniflux.markRead([entry.id])`, log `skipped_short`, continue.
-   - If `state.exists(entry.id, playlist_id)` → log `skipped_tracked`, continue.
+   - If the entry is already tracked for this playlist → log `skipped_tracked`, continue. _(Checked in memory against the playlist's tracked entry ids, loaded with one D1 query per unique playlist per run, so lookups do not grow with the unwatched backlog.)_
    - If `videoId` is already in the playlist → backfill the D1 row using the real `playlistItemId` from the `playlistItems.list` response, log `tracked_existing_in_playlist`, continue. _(Handles the user adding videos manually and prior-run D1 rows that were lost.)_
    - Otherwise: `youtube.insertPlaylistItem(playlist_id, videoId)`, then `state.insert(...)`, log `added`. **Push the new item into the cached playlist list** so Pass 2 doesn't immediately think it's missing.
 
@@ -104,6 +104,7 @@ The mark-read-before-delete order is load-bearing. The earlier version of this c
 The mark-read decision depends on a relational question: _"does any tracking row still exist for entry X across **any** playlist?"_ Compound primary key `(miniflux_entry_id, youtube_playlist_id)`, plus an index on each column individually, supports both halves:
 
 - `hasOtherRowsForEntry(entry_id, exclude_playlist_id)` for the mark-read predicate.
+- `entryIdsForPlaylist(playlist_id)` for Pass 1's tracked check (one query per playlist, then in memory).
 - `rowsForPlaylist(playlist_id)` for Pass 2 iteration.
 - `allPlaylistIds()` for Pass 2's outer loop.
 
