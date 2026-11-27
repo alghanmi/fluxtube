@@ -34,6 +34,12 @@ export interface RunSummary {
    * Miniflux, unread listing failed, or the playlist listing failed.
    */
   pairs_skipped: number;
+  /**
+   * Unread entries whose URL is not a YouTube video. Left unread (the user
+   * may want to read them in Miniflux), so the same entries are counted
+   * again on every run; this is a level, not a rate.
+   */
+  skipped_not_youtube: number;
   quota_used: number;
   duration_ms: number;
 }
@@ -49,6 +55,7 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
     entry_errors: 0,
     removal_errors: 0,
     pairs_skipped: 0,
+    skipped_not_youtube: 0,
   };
 }
 
@@ -171,7 +178,11 @@ export async function runSync(
     for (const entry of unread) {
       const extracted = extractVideo(entry.url);
       if (extracted === null) {
-        logger.warn('not_a_youtube_url', {
+        // Not marked read and not recorded, so the entry comes back on every
+        // run. Counted in the summary and logged at debug, so one feed of
+        // non-YouTube links cannot produce unbounded warn volume.
+        counts.skipped_not_youtube++;
+        logger.debug('not_a_youtube_url', {
           entry_id: entry.id,
           url: entry.url,
         });
