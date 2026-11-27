@@ -4,7 +4,7 @@ import worker from '../src/index';
 import { createLogger } from '../src/logger';
 import { QueueState } from '../src/state';
 import { runSync } from '../src/sync';
-import { FatalError, VideoUnavailableError } from '../src/types';
+import { FatalError, PlaylistFullError, VideoUnavailableError } from '../src/types';
 import { YouTubeClient } from '../src/youtube';
 import type { MinifluxClient } from '../src/miniflux';
 import type { CategoryPlaylistMapping, Env, MinifluxEntry } from '../src/types';
@@ -144,6 +144,45 @@ describe('YouTubeClient — quota reasons', () => {
     );
   });
 
+  it('insert 403 playlistContainsMaximumNumberOfVideos → PlaylistFullError', async () => {
+    stubYouTube({ insert: () => googleError(403, 'playlistContainsMaximumNumberOfVideos') });
+    await expect(youtubeClient().insertPlaylistItem('PLa', 'aaaaaaaaaaa')).rejects.toMatchObject({
+      name: 'PlaylistFullError',
+      playlistId: 'PLa',
+    });
+  });
+
+  // Reasons about the playlist, the credentials or the request, not the
+  // video: a plain Error (entry error, retried), never VideoUnavailableError.
+  for (const [status, reason] of [
+    [403, 'playlistItemsNotAccessible'],
+    [403, 'insufficientPermissions'],
+    [404, 'playlistNotFound'],
+    [400, 'playlistOperationUnsupported'],
+    [400, 'videoAlreadyInAnotherSeriesPlaylist'],
+    [403, 'somethingYouTubeAddsLater'],
+  ] as const) {
+    it(`insert ${status} ${reason} → entry error, not unavailable`, async () => {
+      stubYouTube({ insert: () => googleError(status, reason) });
+      const err: unknown = await youtubeClient()
+        .insertPlaylistItem('PLa', 'aaaaaaaaaaa')
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(VideoUnavailableError);
+      expect(err).not.toBeInstanceOf(PlaylistFullError);
+      expect(err).not.toBeInstanceOf(FatalError);
+    });
+  }
+
+  it('insert 403 with an unparseable body → entry error, not unavailable', async () => {
+    stubYouTube({ insert: () => new Response('<html>Forbidden</html>', { status: 403 }) });
+    const err: unknown = await youtubeClient()
+      .insertPlaylistItem('PLa', 'aaaaaaaaaaa')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(VideoUnavailableError);
+  });
+
   it('list 403 quotaExceeded → FatalError(quota_exhausted)', async () => {
     stubYouTube({ list: () => googleError(403, 'quotaExceeded') });
     await expect(youtubeClient().listPlaylistItems('PLa')).rejects.toMatchObject({
@@ -200,6 +239,123 @@ describe('runSync — quota errors are fatal, never mark read', () => {
     const summary = await runSync(mapping, { miniflux, youtube: youtubeClient(), state, logger });
     expect(marked).toEqual([100]);
     expect(summary.skipped_unavailable).toBe(1);
+  });
+
+  it('insert 404 videoNotFound marks the entry read and counts skipped_unavailable', async () => {
+    stubYouTube({ insert: () => googleError(404, 'videoNotFound') });
+    const { client: miniflux, marked } = fakeMiniflux([entry]);
+    const state = new QueueState(db);
+
+    const summary = await runSync(mapping, { miniflux, youtube: youtubeClient(), state, logger });
+    expect(marked).toEqual([100]);
+    expect(summary.skipped_unavailable).toBe(1);
+  });
+
+  for (const [status, reason] of [
+    [403, 'playlistItemsNotAccessible'],
+    [403, 'insufficientPermissions'],
+    [400, 'playlistOperationUnsupported'],
+    [403, 'somethingYouTubeAddsLater'],
+  ] as const) {
+    it(`insert ${status} ${reason} leaves the entry unread and counts entry_errors`, async () => {
+      stubYouTube({ insert: () => googleError(status, reason) });
+      const { client: miniflux, marked } = fakeMiniflux([entry]);
+      const state = new QueueState(db);
+
+      const summary = await runSync(mapping, { miniflux, youtube: youtubeClient(), state, logger });
+      expect(marked).toEqual([]);
+      expect(summary.skipped_unavailable).toBe(0);
+      expect(summary.entry_errors).toBe(1);
+      expect(await state.exists(100, 'PLa')).toBe(false);
+    });
+  }
+
+  it('insert 403 with an unparseable body leaves the entry unread', async () => {
+    stubYouTube({ insert: () => new Response('Forbidden', { status: 403 }) });
+    const { client: miniflux, marked } = fakeMiniflux([entry]);
+    const state = new QueueState(db);
+
+    const summary = await runSync(mapping, { miniflux, youtube: youtubeClient(), state, logger });
+    expect(marked).toEqual([]);
+    expect(summary.entry_errors).toBe(1);
+  });
+
+  it('a full playlist stops inserting into it, marks nothing read and counts the pair', async () => {
+    let inserts = 0;
+    stubYouTube({
+      insert: () => {
+        inserts++;
+        return googleError(403, 'playlistContainsMaximumNumberOfVideos');
+      },
+    });
+    const entries: MinifluxEntry[] = [
+      entry,
+      { id: 101, url: 'https://youtu.be/bbbbbbbbbbb', title: 'B', status: 'unread' },
+      { id: 102, url: 'https://youtu.be/ccccccccccc', title: 'C', status: 'unread' },
+    ];
+    const { client: miniflux, marked } = fakeMiniflux(entries);
+    const state = new QueueState(db);
+    // A second category mapped to the same full playlist is skipped too.
+    (miniflux.listCategories as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 1, title: 'X' },
+      { id: 2, title: 'Y' },
+    ]);
+    const twoPairs: CategoryPlaylistMapping[] = [
+      { category: 'X', playlistId: 'PLa' },
+      { category: 'Y', playlistId: 'PLa' },
+    ];
+
+    const summary = await runSync(twoPairs, {
+      miniflux,
+      youtube: youtubeClient(),
+      state,
+      logger,
+    });
+    expect(inserts).toBe(1);
+    expect(marked).toEqual([]);
+    expect(summary.playlist_full).toBe(1);
+    expect(summary.pairs_skipped).toBe(2);
+    expect(summary.skipped_unavailable).toBe(0);
+    expect(summary.entry_errors).toBe(0);
+    expect(summary.added).toBe(0);
+    expect(await state.exists(100, 'PLa')).toBe(false);
+  });
+
+  it('a full playlist does not stop inserts into another playlist', async () => {
+    const insertedInto: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.href === TOKEN_URL) return Response.json({ access_token: 'at' });
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { snippet: { playlistId: string } };
+          insertedInto.push(body.snippet.playlistId);
+          return body.snippet.playlistId === 'PLa'
+            ? googleError(403, 'playlistContainsMaximumNumberOfVideos')
+            : Response.json({ id: `PI_${insertedInto.length}` });
+        }
+        return Response.json({ items: [] });
+      }),
+    );
+    const { client: miniflux } = fakeMiniflux([entry]);
+    (miniflux.listCategories as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 1, title: 'X' },
+      { id: 2, title: 'Y' },
+    ]);
+    const state = new QueueState(db);
+
+    const summary = await runSync(
+      [
+        { category: 'X', playlistId: 'PLa' },
+        { category: 'Y', playlistId: 'PLb' },
+      ],
+      { miniflux, youtube: youtubeClient(), state, logger },
+    );
+    expect(insertedInto).toEqual(['PLa', 'PLb']);
+    expect(summary.playlist_full).toBe(1);
+    expect(summary.added).toBe(1);
+    expect(await state.exists(100, 'PLb')).toBe(true);
   });
 
   it('list 403 quotaExceeded in Pass 1 aborts the run as quota_exhausted', async () => {

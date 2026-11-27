@@ -103,8 +103,10 @@ export interface QueueRow {
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 /**
- * Thrown when a YouTube `playlistItems.insert` indicates the video is
- * private, deleted, region-blocked, or otherwise terminally unavailable.
+ * Thrown when a YouTube `playlistItems.insert` failure reason concerns the
+ * video itself (`videoNotFound`, `forbidden`): private, deleted,
+ * region-blocked, or otherwise terminally unavailable. See the table in
+ * youtube.ts.
  * The sync loop swallows this and marks the Miniflux entry read.
  */
 export class VideoUnavailableError extends Error {
@@ -114,6 +116,23 @@ export class VideoUnavailableError extends Error {
   ) {
     super(message);
     this.name = 'VideoUnavailableError';
+  }
+}
+
+/**
+ * Thrown when `playlistItems.insert` is refused because the playlist already
+ * holds YouTube's maximum number of items
+ * (`playlistContainsMaximumNumberOfVideos`). Says nothing about the video:
+ * the sync loop stops inserting into that playlist for the rest of the run
+ * and leaves the entries unread.
+ */
+export class PlaylistFullError extends Error {
+  constructor(
+    public readonly playlistId: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PlaylistFullError';
   }
 }
 
