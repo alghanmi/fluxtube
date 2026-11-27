@@ -48,9 +48,9 @@ variable "sync_log_level" {
 }
 
 variable "pass2_every_n_runs" {
-  description = "Scheduled sync runs include Pass 2 (removal detection) only on every Nth cron slot. 1 = every run; 4 on */30 = removals noticed within 2 hours."
+  description = "Scheduled sync runs include Pass 2 (removal detection) only on every Nth cron slot. 1 = every run; the default 4 on */30 = removals noticed within 2 hours."
   type        = number
-  default     = 1
+  default     = 4
 }
 
 variable "heartbeat_url" {

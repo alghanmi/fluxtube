@@ -1,4 +1,4 @@
-import { FatalError, VideoUnavailableError } from './types';
+import { FatalError, PlaylistFullError, VideoUnavailableError } from './types';
 import type { PlaylistItemRef } from './types';
 
 const FETCH_TIMEOUT_MS = 10_000;
@@ -26,6 +26,38 @@ const QUOTA_REASONS: ReadonlySet<string> = new Set([
   'rateLimitExceeded',
   'userRateLimitExceeded',
 ]);
+
+/**
+ * How a non-2xx `playlistItems.insert` is classified, by
+ * `error.errors[0].reason`. Reference:
+ * https://developers.google.com/youtube/v3/docs/playlistItems/insert#errors
+ *
+ * | Reason                                | Status  | Thrown                      | Entry read? |
+ * | ------------------------------------- | ------- | --------------------------- | ----------- |
+ * | quotaExceeded, dailyLimitExceeded,    | 403/429 | FatalError(quota_exhausted) | no, aborts  |
+ * | rateLimitExceeded,                    |         |                             |             |
+ * | userRateLimitExceeded                 |         |                             |             |
+ * | playlistContainsMaximumNumberOfVideos | 403     | PlaylistFullError           | no, pair    |
+ * |                                       |         |                             | skipped     |
+ * | videoNotFound                         | 404     | VideoUnavailableError       | yes         |
+ * | forbidden (private / blocked video)   | 403     | VideoUnavailableError       | yes         |
+ * | playlistItemsNotAccessible,           | 403     | Error (entry error)         | no, retried |
+ * | insufficientPermissions               |         |                             |             |
+ * | playlistNotFound                      | 404     | Error (entry error)         | no, retried |
+ * | playlistOperationUnsupported,         | 400     | Error (entry error)         | no, retried |
+ * | videoAlreadyInAnotherSeriesPlaylist,  |         |                             |             |
+ * | other invalidValue / required errors  |         |                             |             |
+ * | any other, missing or unparseable     | any     | Error (entry error)         | no, retried |
+ *
+ * Only a reason that is about the video itself becomes
+ * `VideoUnavailableError`, because that is the one outcome that marks the
+ * Miniflux entry read. Anything about the playlist, the credentials or an
+ * unknown cause leaves the entry unread so a later run retries it.
+ */
+const VIDEO_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set(['videoNotFound', 'forbidden']);
+
+/** The playlist holds YouTube's maximum number of items; no insert can succeed. */
+const PLAYLIST_FULL_REASON = 'playlistContainsMaximumNumberOfVideos';
 
 export interface YouTubeCredentials {
   clientId: string;
@@ -220,14 +252,13 @@ export class YouTubeClient {
   /**
    * Add a video to a playlist. Costs 50 quota units.
    *
-   * 404/403 responses are terminal for the video (private, deleted,
-   * region-blocked, removed by uploader) — caller should mark the Miniflux
-   * entry read and not retry. Surfaced as `VideoUnavailableError`.
-   *
-   * Exception: a 403 (or any non-2xx) whose `error.errors[0].reason` is a
-   * quota or rate-limit reason says nothing about the video. It becomes
-   * `FatalError('quota_exhausted')` so the entry stays unread and is retried
-   * once quota is back.
+   * Failures are classified by `error.errors[0].reason` (table above
+   * `VIDEO_UNAVAILABLE_REASONS`): quota reasons throw
+   * `FatalError('quota_exhausted')`, a full playlist throws
+   * `PlaylistFullError`, a reason about the video itself (`videoNotFound`,
+   * `forbidden`) throws `VideoUnavailableError` and the caller marks the
+   * entry read. Everything else, including a missing or unparseable reason,
+   * throws a plain `Error`: the entry stays unread and is retried next run.
    */
   async insertPlaylistItem(playlistId: string, videoId: string): Promise<PlaylistItemRef> {
     this.chargeQuota(COST_INSERT);
@@ -252,14 +283,24 @@ export class YouTubeClient {
           `playlistItems.insert refused for video ${videoId}: ${res.status} ${failure.reason}`,
         );
       }
-      if (res.status === 404 || res.status === 403) {
+      if (failure.reason === PLAYLIST_FULL_REASON) {
+        throw new PlaylistFullError(
+          playlistId,
+          `playlistItems.insert refused for video ${videoId}: playlist ${playlistId} is full (${res.status} ${failure.reason})`,
+        );
+      }
+      if (
+        (res.status === 404 || res.status === 403) &&
+        failure.reason !== undefined &&
+        VIDEO_UNAVAILABLE_REASONS.has(failure.reason)
+      ) {
         throw new VideoUnavailableError(
           videoId,
-          `playlistItems.insert returned ${res.status}${failure.reason !== undefined ? ` ${failure.reason}` : ''} for video ${videoId}`,
+          `playlistItems.insert returned ${res.status} ${failure.reason} for video ${videoId}`,
         );
       }
       throw new Error(
-        `playlistItems.insert failed for video ${videoId}: ${res.status} ${failure.text}`,
+        `playlistItems.insert failed for video ${videoId}: ${res.status}${failure.reason !== undefined ? ` ${failure.reason}` : ''} ${failure.text}`,
       );
     }
 

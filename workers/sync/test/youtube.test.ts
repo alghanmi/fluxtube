@@ -136,24 +136,28 @@ describe('YouTubeClient — insertPlaylistItem', () => {
     expect(ref).toEqual({ playlistItemId: 'PI_new', videoId: 'vvvvvvvvvvv' });
   });
 
-  it('throws VideoUnavailableError on 404', async () => {
+  it('throws a plain Error, not VideoUnavailableError, on a 404 without a reason', async () => {
     fetchMock
       .mockResolvedValueOnce(tokenResponse())
       .mockResolvedValueOnce(new Response('not found', { status: 404 }));
     const yt = new YouTubeClient(creds);
-    await expect(yt.insertPlaylistItem('PLfoo', 'xxxxxxxxxxx')).rejects.toBeInstanceOf(
-      VideoUnavailableError,
-    );
+    const err: unknown = await yt
+      .insertPlaylistItem('PLfoo', 'xxxxxxxxxxx')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(VideoUnavailableError);
   });
 
-  it('throws VideoUnavailableError on 403', async () => {
+  it('throws a plain Error, not VideoUnavailableError, on a 403 without a reason', async () => {
     fetchMock
       .mockResolvedValueOnce(tokenResponse())
       .mockResolvedValueOnce(new Response('forbidden', { status: 403 }));
     const yt = new YouTubeClient(creds);
-    await expect(yt.insertPlaylistItem('PLfoo', 'xxxxxxxxxxx')).rejects.toBeInstanceOf(
-      VideoUnavailableError,
-    );
+    const err: unknown = await yt
+      .insertPlaylistItem('PLfoo', 'xxxxxxxxxxx')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(VideoUnavailableError);
   });
 
   it('charges 50 quota units per insert', async () => {
