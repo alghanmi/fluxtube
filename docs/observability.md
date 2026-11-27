@@ -37,7 +37,7 @@ Optional. Enable by setting all three of:
 
 | Var                  | Routing                   | Description                                |
 | -------------------- | ------------------------- | ------------------------------------------ |
-| `GRAFANA_LOKI_URL`   | Worker plain_text binding | E.g. `https://logs-prod-006.grafana.net`   |
+| `GRAFANA_LOKI_URL`   | Worker plain_text binding | E.g. `https://logs-prod-<n>.grafana.net`   |
 | `GRAFANA_LOKI_USER`  | Worker plain_text binding | The 6-digit user ID from My Account → Loki |
 | `GRAFANA_LOKI_TOKEN` | Worker secret             | API key with `logs:write` scope            |
 
@@ -137,11 +137,11 @@ Workers can't easily produce Prometheus `remote_write` (snappy compression isn't
 
 Enable by setting all three of:
 
-| Var                  | Type                      | Where                                                                                                                                                    |
-| -------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GRAFANA_OTLP_URL`   | Worker plain_text binding | Base URL from My Account → OpenTelemetry tile, e.g. `https://otlp-gateway-prod-us-east-0.grafana.net/otlp`. The sink appends `/v1/metrics` if you don't. |
-| `GRAFANA_OTLP_USER`  | Worker plain_text binding | Numeric user ID (often different from the Loki user — Grafana Cloud issues a per-service ID).                                                            |
-| `GRAFANA_OTLP_TOKEN` | Worker secret             | API token with `metrics:write` scope only.                                                                                                               |
+| Var                  | Type                      | Where                                                                                                                                                   |
+| -------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GRAFANA_OTLP_URL`   | Worker plain_text binding | Base URL from My Account → OpenTelemetry tile, e.g. `https://otlp-gateway-prod-<region>.grafana.net/otlp`. The sink appends `/v1/metrics` if you don't. |
+| `GRAFANA_OTLP_USER`  | Worker plain_text binding | Numeric user ID (often different from the Loki user — Grafana Cloud issues a per-service ID).                                                           |
+| `GRAFANA_OTLP_TOKEN` | Worker secret             | API token with `metrics:write` scope only.                                                                                                              |
 
 Missing any of the three → the `OtlpMetricsSink` is not constructed and behavior is unchanged (no metrics shipped).
 

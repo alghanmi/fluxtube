@@ -27,7 +27,7 @@ export interface MetricsSink {
 export interface OtlpConfig {
   /**
    * Base URL of the Grafana Cloud OpenTelemetry gateway, e.g.
-   * `https://otlp-gateway-prod-us-east-0.grafana.net/otlp`. The sink
+   * `https://otlp-gateway-prod-<region>.grafana.net/otlp`. The sink
    * appends `/v1/metrics` if the URL doesn't already end with it, so
    * both forms work.
    */

@@ -4,7 +4,7 @@ output "instance_id" {
 }
 
 output "prefix" {
-  description = "Resource-name prefix (e.g. \"fluxtube-alghanmi\")."
+  description = "Resource-name prefix (e.g. \"fluxtube-example\")."
   value       = local.prefix
 }
 
