@@ -93,4 +93,68 @@ describe('MappingEditor', () => {
     expect(paths).toContain('M15 5.5 L18.5 9 L9 18.5 L5 19 L5.5 15 Z');
     expect(paths).not.toContain('M12 4.5 L12 14.5');
   });
+
+  function rowToggle(): HTMLInputElement {
+    const label = Array.from(root.querySelectorAll('.me-row label')).find(
+      (l) => l.textContent?.trim() === 'Skip Shorts',
+    );
+    const input = label?.querySelector('input[type="checkbox"]');
+    if (!(input instanceof HTMLInputElement)) throw new Error('row Skip Shorts toggle not found');
+    return input;
+  }
+
+  it('shows a labelled Skip Shorts toggle and its hint on the collapsed row', async () => {
+    await mount();
+    // Collapsed: the edit card is not open.
+    expect(root.querySelector('.me-row--edit')).toBeNull();
+    const toggle = rowToggle();
+    expect(toggle.checked).toBe(false);
+    const hintId = toggle.getAttribute('aria-describedby');
+    expect(hintId).toBeTruthy();
+    const hint = hintId ? document.getElementById(hintId) : null;
+    expect(hint?.textContent).toContain('/shorts/');
+  });
+
+  it('flips skipShorts from the row, marks changes pending and saves only via the action bar', async () => {
+    await mount();
+    expect(root.textContent).not.toContain('You have unsaved changes.');
+
+    await act(() => {
+      rowToggle().click();
+    });
+    await settle();
+
+    expect(rowToggle().checked).toBe(true);
+    expect(root.textContent).toContain('You have unsaved changes.');
+    // Toggling does not save on its own.
+    expect(saves).toHaveLength(0);
+
+    // Same state as the edit card's checkbox: opening the card shows it on.
+    const editBtn = root.querySelector('button[aria-label="Edit mapping"]');
+    if (!(editBtn instanceof HTMLButtonElement)) throw new Error('edit button not found');
+    await act(() => {
+      editBtn.click();
+    });
+    const cardBox = root.querySelector('.me-row--edit .me-edit-toggle input');
+    expect(cardBox instanceof HTMLInputElement && cardBox.checked).toBe(true);
+
+    const save = Array.from(root.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Save changes',
+    );
+    if (!(save instanceof HTMLButtonElement)) throw new Error('save button not found');
+    await act(() => {
+      save.click();
+    });
+    await settle();
+
+    expect(saves).toHaveLength(1);
+    expect(saves[0]?.mappings).toEqual([
+      {
+        minifluxInstanceId: 1,
+        minifluxCategory: 'Talks',
+        youtubePlaylistId: 'PLexample1',
+        skipShorts: true,
+      },
+    ]);
+  });
 });
