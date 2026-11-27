@@ -1,7 +1,7 @@
 import { ping } from './heartbeat';
 import { createLogger, parseLogLevel } from './logger';
 import { LokiSink } from './logsink';
-import { emitRunMetrics, OtlpMetricsSink } from './metricsink';
+import { emitBuildInfo, emitRunMetrics, OtlpMetricsSink } from './metricsink';
 import { MinifluxClient } from './miniflux';
 import { authorized, handleFetch } from './router';
 import { loadRuntimeConfig, type NormalizedRuntimeConfig } from './runtime_config';
@@ -122,6 +122,9 @@ export default {
     const commonAttributes: Record<string, string> = {
       instance_id: env.INSTANCE_ID ?? 'unknown',
     };
+    // Every exit below flushes the metric sink, so each cron run reports the
+    // release it is running, whatever its outcome.
+    if (metrics) emitBuildInfo(metrics, 'sync', VERSION, startedAt, commonAttributes);
 
     // Dual-mode config load. In D1-managed mode (admin_passkey present)
     // this reads mappings + credentials from D1; otherwise it falls back
