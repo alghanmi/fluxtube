@@ -204,10 +204,10 @@ sum(sum_over_time(fluxtube_runs{outcome="success"}[24h]))
 / sum(sum_over_time(fluxtube_runs[24h]))
 
 # Items added per hour, last 7d
-sum_over_time(fluxtube_items_added[1h])
+sum by (instance_id) (sum_over_time(fluxtube_items_added[1h]))
 
 # Daily quota burn (units, projected over 24h)
-sum_over_time(fluxtube_quota_used[24h])
+sum by (instance_id) (sum_over_time(fluxtube_quota_used[24h]))
 
 # p99 run duration across the runs of the last 6h
 max by (instance_id) (quantile_over_time(0.99, fluxtube_run_duration_seconds[6h]))
@@ -218,14 +218,25 @@ max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals[2h]))
 
 ### Dashboard
 
-A starter dashboard ships in this repo: `docs/grafana/dashboards/fluxtube-overview.json`. Four panels:
+A starter dashboard ships in this repo: `docs/grafana/dashboards/fluxtube-overview.json`. Every query filters on the `$instance_id` template variable (omitted below) and aggregates across series, so it reads the same whether the stored series are per run or per instance.
 
-| Panel                  | Query                                                               |
-| ---------------------- | ------------------------------------------------------------------- |
-| Run outcomes (stacked) | `sum by (outcome) (sum_over_time(fluxtube_runs[$__interval]))`      |
-| Run duration (p95)     | `quantile_over_time(0.95, fluxtube_run_duration_seconds[$__range])` |
-| Items added            | `sum_over_time(fluxtube_items_added[$__interval])`                  |
-| Items marked read      | `sum_over_time(fluxtube_items_marked_read[$__interval])`            |
+| Panel                              | Query                                                                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Run outcomes (stacked)             | `sum by (outcome) (sum_over_time(fluxtube_runs[$__interval]))`                                                                          |
+| Run duration (p95)                 | `max by (instance_id) (quantile_over_time(0.95, fluxtube_run_duration_seconds[$__range]))`                                              |
+| Items added                        | `sum(sum_over_time(fluxtube_items_added[$__interval]))`                                                                                 |
+| Items marked read                  | `sum(sum_over_time(fluxtube_items_marked_read[$__interval]))`                                                                           |
+| Quota per day vs limit             | `sum by (instance_id) (sum_over_time(fluxtube_quota_used[1d]))`, lines at 8,000 and 10,000                                              |
+| Runs per day                       | `sum by (instance_id) (count_over_time(fluxtube_runs[1d]))`, reference line at 48 (the default `*/30` schedule)                         |
+| Playlist size                      | `max by (instance_id, playlist_id) (max_over_time(fluxtube_playlist_items[$__interval]))`, lines at 4,500 and 5,000                     |
+| Unread backlog                     | `max by (instance_id, category) (max_over_time(fluxtube_unread_entries[$__interval]))`, plus the `fluxtube_items_skipped_tracked` proxy |
+| Tracked rows                       | `max by (instance_id, playlist_id) (max_over_time(fluxtube_tracked_rows[$__interval]))`                                                 |
+| Pending removals and skipped pairs | `fluxtube_pass2_pending_removals` (max) and `fluxtube_pairs_skipped` (sum), per instance                                                |
+| Log volume per day (Loki)          | `sum(bytes_over_time({app="fluxtube", instance_id=~"$instance_id"}[1d]))`                                                               |
+
+The gauge-level panels set a 30-minute minimum interval, one cron period, so each step holds at least one run.
+
+The dashboard has two datasource template variables. `DS_PROMETHEUS` is written as `${DS_PROMETHEUS}` in the JSON and `sync-grafana` replaces it with the discovered Prometheus datasource UID at push time. `DS_LOKI` ("Logs datasource", type `loki`) is **not** substituted: the Log volume panel's datasource stays `${DS_LOKI}`, and Grafana resolves it when the dashboard loads, defaulting to the first Loki datasource in the stack. Pick another one from the variable's drop-down if you have several. Without a Loki datasource only that panel is empty.
 
 Installation is by `scripts/sync-grafana.ts` — see the **Grafana sync** section below. You don't import dashboards via the UI; you edit JSON in this repo and merge.
 
@@ -281,7 +292,7 @@ When in doubt: "go/no-go right now" → Healthchecks. "Has X been weird over tim
 
 ### Grafana rules — starter alerts
 
-One file per rule under `docs/grafana/alerts/`. Each rule has `for: 15m` debounce and tags `app=fluxtube, severity=warning`, except **Backup missing** (`for: 30m`, `severity=critical`). Notification policy → your default email/integration.
+One file per rule under `docs/grafana/alerts/`. Rules carry the tags `app=fluxtube, severity=warning` and a `for:` debounce of 15 minutes unless the table says otherwise; **Backup missing** is `for: 30m`, `severity=critical`. Rules group `by (instance_id)` so they raise one alert instance per FluxTube instance; the exceptions (no data at all) are noted per rule. Notification policy → your default email/integration.
 
 | Alert                        | PromQL                                                                                                                          | When it triggers                                                                                                                                                                                                                                                                                                                            |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
