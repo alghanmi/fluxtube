@@ -167,6 +167,14 @@ export function buildOtlpPayload(
 }
 
 /**
+ * Values of the `outcome` label on `fluxtube.runs`. `fatal_config` is a
+ * run that could not load its runtime config, so it never reached
+ * `runSync`; the other `fatal_*` values are a `runSync` that threw.
+ */
+export type RunOutcome =
+  'success' | 'fatal_config' | 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other';
+
+/**
  * Push the gauge samples that summarise one `runSync` invocation onto
  * the sink: 11 fixed gauges, plus the backlog gauges when the summary
  * carries them (one `fluxtube.playlist.items` / `fluxtube.tracked.rows`
@@ -178,7 +186,7 @@ export function buildOtlpPayload(
 export function emitRunMetrics(
   sink: MetricsSink,
   summary: RunMetricsInput,
-  outcome: 'success' | 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other',
+  outcome: RunOutcome,
   ts: Date,
   commonAttributes?: Record<string, string>,
 ): void {
@@ -222,6 +230,28 @@ export function emitRunMetrics(
   if (summary.pairs_skipped !== undefined) {
     push('fluxtube.pairs.skipped', summary.pairs_skipped);
   }
+}
+
+/**
+ * Push `fluxtube.build.info` = 1, labelled with the Worker (`service`) and
+ * the release it is running (`version`). `service.version` alone is a
+ * resource attribute, which lands on `target_info` rather than on a metric
+ * series, so it cannot be compared against `fluxtube_deploys{version}` or
+ * across Workers. This gauge can.
+ */
+export function emitBuildInfo(
+  sink: MetricsSink,
+  service: 'sync' | 'dashboard',
+  version: string,
+  ts: Date,
+  commonAttributes: Record<string, string>,
+): void {
+  sink.push({
+    name: 'fluxtube.build.info',
+    value: 1,
+    ts,
+    attributes: { ...commonAttributes, service, version },
+  });
 }
 
 /**
