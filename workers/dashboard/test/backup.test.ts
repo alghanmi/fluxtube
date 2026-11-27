@@ -116,7 +116,7 @@ describe('BackupSchema', () => {
     const parsed = BackupSchema.safeParse({
       schema_version: 1,
       exported_at: '2026-07-06T04:15:30.000Z',
-      instance_id: 'alghanmi',
+      instance_id: 'example',
       miniflux_instances: [],
       mappings: [],
       mapping_history: [],
