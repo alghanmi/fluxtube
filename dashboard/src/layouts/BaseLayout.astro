@@ -1,5 +1,10 @@
 ---
+import '../styles/fonts.css';
 import '../styles/global.css';
+// Body text is Plex Mono 400 on every page; preloading it lets the fetch
+// start before the stylesheet is parsed. Same file, same hashed URL, as
+// the @font-face in fonts.css.
+import plexMono400 from '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2?url';
 
 interface Props {
   title: string;
@@ -26,12 +31,8 @@ const currentPath = Astro.url.pathname;
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon-180.png" sizes="180x180" />
     <link rel="manifest" href="/assets/site.webmanifest" />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,400..600,0..100,0..1&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
-    />
+    {/* Fraunces + IBM Plex Mono are self-hosted from src/styles/fonts.css. */}
+    <link rel="preload" href={plexMono400} as="font" type="font/woff2" crossorigin />
   </head>
   <body>
     <div class="shell">

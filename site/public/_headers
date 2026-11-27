@@ -19,7 +19,7 @@
 #   - HTTP → HTTPS 301 redirect
 #
 # Key notes specific to this site:
-#   - CSP `script-src 'self'` and `style-src 'self' <fonts>`: no inline
+#   - CSP `script-src 'self'` and `style-src 'self'`: no inline
 #     script or style is allowed. astro.config.mjs makes the build emit
 #     none: `build.inlineStylesheets: 'never'` writes page CSS to
 #     /_astro/*.css, and `vite.build.assetsInlineLimit` keeps every
@@ -27,13 +27,14 @@
 #     module. `is:inline`, `define:vars` or a `style="…"` attribute in a
 #     component would put inline content back, and this policy would
 #     block it.
-#   - COEP require-corp: Google Fonts (the only cross-origin resource
-#     here) already serves CORP `cross-origin` + CORS `*`, so non-
-#     breaking. Verified upstream.
+#   - `font-src 'self'`: Fraunces and IBM Plex Mono are self-hosted
+#     (src/styles/fonts.css), emitted under /_astro/. Nothing on the
+#     site loads from another origin, so COEP require-corp has no
+#     cross-origin resource to break.
 
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
-  Content-Security-Policy: default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin

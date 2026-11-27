@@ -216,6 +216,8 @@ PRs are welcome. Use Conventional Commit titles; see [Releases](#releases).
 
 MIT. See [`LICENSE`](./LICENSE).
 
+The site and dashboard self-host their typefaces, Fraunces and IBM Plex Mono, from the pinned `@fontsource` packages. Both are under the SIL Open Font License 1.1. Each package's licence text is in `site/public/fonts/` and `dashboard/public/fonts/` and is served next to the fonts. Neither surface loads anything from a third-party origin, and both CSPs allow fonts from `'self'` only.
+
 ## Security
 
 See [`SECURITY.md`](./SECURITY.md) for the vulnerability disclosure policy.

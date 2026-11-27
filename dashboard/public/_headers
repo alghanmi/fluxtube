@@ -16,9 +16,10 @@
 #     would add build complexity for a private-audience surface with
 #     no user-controlled markup. `'unsafe-inline'` is the pragmatic
 #     choice — same reasoning as the marketing site.
-#   - `Cross-Origin-Embedder-Policy: require-corp` still safe: the
-#     only cross-origin fetches are Google Fonts, which already emit
-#     the correct CORP/CORS headers upstream.
+#   - `font-src 'self'`: Fraunces and IBM Plex Mono are self-hosted
+#     (src/styles/fonts.css), emitted under /_astro/. With no cross-
+#     origin fetch at all, `Cross-Origin-Embedder-Policy: require-corp`
+#     has nothing to break.
 #   - HSTS without `preload`: preload is a one-way commitment for the whole
 #     registrable domain and only means something once the domain is
 #     submitted to hstspreload.org. The dashboard lives on a shared personal
@@ -34,7 +35,7 @@
 
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
-  Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
