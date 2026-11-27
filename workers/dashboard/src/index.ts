@@ -4,7 +4,7 @@ import { claimCookieHeader, signChallenge } from './auth/challenge';
 import { clearSessionCookieHeader } from './auth/session';
 import { AdminPasskeyRepo } from './repos/admin_passkey';
 import { generateBackup } from './backup';
-import { OtlpMetricsSink } from './metricsink';
+import { emitBuildInfo, OtlpMetricsSink } from './metricsink';
 import { attachRequestLogging, buildLogger, logFor } from './request_log';
 import type { MetricsSink } from './metricsink';
 import { attachBackupRoutes } from './routes/backup';
@@ -263,6 +263,14 @@ export async function scheduledHandler(
 ): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   const metrics = buildMetricsSink(env, crypto.randomUUID());
+  // Both exits flush the sink (emitBackupMetrics), so the nightly run reports
+  // the release this Worker is running. Once a day is the dashboard's only
+  // report: it has no other cron.
+  if (metrics) {
+    emitBuildInfo(metrics, 'dashboard', VERSION, new Date(), {
+      instance_id: env.INSTANCE_ID ?? 'unknown',
+    });
+  }
   const { logger, shipping } = buildLogger(env);
   try {
     const result = await generateBackup(env, new Date());

@@ -1,0 +1,48 @@
+{
+  "uid": "fluxtube-version-drift",
+  "title": "FluxTube — sync Worker not running the deployed release",
+  "condition": "B",
+  "data": [
+    {
+      "refId": "A",
+      "datasourceUid": "${DS_PROMETHEUS}",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 1209600,
+        "to": 0
+      },
+      "model": {
+        "refId": "A",
+        "expr": "max by (instance_id, version) (last_over_time(fluxtube_build_info{service=\"sync\"}[35m])) unless on (version) topk(1, max by (version) (max_over_time(timestamp(fluxtube_deploys{outcome=\"success\"})[14d:10m]))) and on () (count(max_over_time(fluxtube_deploys{outcome=\"success\"}[14d])) > 0)",
+        "instant": true
+      }
+    },
+    {
+      "refId": "B",
+      "datasourceUid": "-100",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "model": {
+        "refId": "B",
+        "type": "math",
+        "expression": "$A > 0"
+      }
+    }
+  ],
+  "noDataState": "OK",
+  "execErrState": "Error",
+  "for": "1h",
+  "annotations": {
+    "summary": "Instance {{ $labels.instance_id }}'s sync Worker reports release {{ $labels.version }}, not the newest successful deploy.",
+    "description": "Each sync run reports the release it runs as `fluxtube_build_info{service=\"sync\", version}`. This rule takes the version of the newest `fluxtube_deploys{outcome=\"success\"}` point in the last 14 days and returns every instance whose sync Worker reported a different version in the last 35 minutes (one cron period plus grace). Right after a deploy the old version stays in that window for at most 35 minutes, so `for: 1h` only fires when the Worker keeps running the old release: a deploy step that skipped or failed to upload the sync Worker, or a deploy that recorded success before the upload. Check the Worker's version with `GET /api/health` on the dashboard and the sync Worker's `version` log field, then redeploy. An absence rule in shape: an empty result is healthy, so `noDataState` is `OK`; with no deploy point in 14 days the rule returns nothing. `fluxtube_deploys` carries no `instance_id`, so with several instances deployed at different releases, every instance not on the newest one fires."
+  },
+  "labels": {
+    "app": "fluxtube",
+    "severity": "warning",
+    "instance_id": "{{ $labels.instance_id }}"
+  },
+  "isPaused": false
+}
