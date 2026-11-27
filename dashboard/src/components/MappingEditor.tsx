@@ -473,7 +473,7 @@ function RowSummary(props: {
             aria-label="Edit mapping"
             title="Edit mapping"
           >
-            <TubeIcon name="save" size={18} variant="muted" />
+            <TubeIcon name="edit" size={18} variant="muted" />
           </button>
           <button
             class="me-row-btn"
