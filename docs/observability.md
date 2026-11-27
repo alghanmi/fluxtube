@@ -156,19 +156,19 @@ Missing any of the three → the `OtlpMetricsSink` is not constructed and behavi
 
 All gauges — Workers are stateless, so cumulative counters would need D1 round-trips. Aggregate per-run gauges via `sum_over_time(metric[range])` in PromQL.
 
-| PromQL name                                   | Source field                           | Notes                                                                                  |
-| --------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------- |
-| `fluxtube_items_added`                        | `summary.added`                        | New videos pushed into playlists this run                                              |
-| `fluxtube_items_marked_read`                  | `summary.marked_read`                  | Miniflux entries marked read this run                                                  |
-| `fluxtube_items_skipped_tracked`              | `summary.skipped_tracked`              | Entries already in D1                                                                  |
-| `fluxtube_items_skipped_existing_in_playlist` | `summary.skipped_existing_in_playlist` | Backfilled D1 rows for videos that were already in the playlist                        |
-| `fluxtube_items_skipped_unavailable`          | `summary.skipped_unavailable`          | Private / deleted / region-blocked videos; marked read                                 |
-| `fluxtube_items_skipped_shorts`               | `summary.skipped_shorts`               | `/shorts/` URLs on mappings with `skip_shorts: true`                                   |
-| `fluxtube_errors_entry`                       | `summary.entry_errors`                 | Per-entry failures in Pass 1                                                           |
-| `fluxtube_errors_removal`                     | `summary.removal_errors`               | Per-row failures in Pass 2                                                             |
-| `fluxtube_quota_used`                         | `summary.quota_used`                   | YouTube quota units spent this run                                                     |
-| `fluxtube_run_duration_seconds`               | `summary.duration_ms / 1000`           | Wall time                                                                              |
-| `fluxtube_runs`                               | `1` per run                            | Carries `outcome ∈ {success, fatal_invalid_grant, fatal_quota_exhausted, fatal_other}` |
+| PromQL name                                   | Source field                           | Notes                                                                                                                                                                                                  |
+| --------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fluxtube_items_added`                        | `summary.added`                        | New videos pushed into playlists this run                                                                                                                                                              |
+| `fluxtube_items_marked_read`                  | `summary.marked_read`                  | Miniflux entries marked read this run                                                                                                                                                                  |
+| `fluxtube_items_skipped_tracked`              | `summary.skipped_tracked`              | Entries already in D1                                                                                                                                                                                  |
+| `fluxtube_items_skipped_existing_in_playlist` | `summary.skipped_existing_in_playlist` | Backfilled D1 rows for videos that were already in the playlist                                                                                                                                        |
+| `fluxtube_items_skipped_unavailable`          | `summary.skipped_unavailable`          | Private / deleted / region-blocked videos; marked read                                                                                                                                                 |
+| `fluxtube_items_skipped_shorts`               | `summary.skipped_shorts`               | `/shorts/` URLs on mappings with `skip_shorts: true`                                                                                                                                                   |
+| `fluxtube_errors_entry`                       | `summary.entry_errors`                 | Per-entry failures in Pass 1                                                                                                                                                                           |
+| `fluxtube_errors_removal`                     | `summary.removal_errors`               | Per-row failures in Pass 2                                                                                                                                                                             |
+| `fluxtube_quota_used`                         | `summary.quota_used`                   | YouTube quota units spent this run                                                                                                                                                                     |
+| `fluxtube_run_duration_seconds`               | `summary.duration_ms / 1000`           | Wall time                                                                                                                                                                                              |
+| `fluxtube_runs`                               | `1` per run                            | Carries `outcome ∈ {success, fatal_config, fatal_invalid_grant, fatal_quota_exhausted, fatal_other}`. `fatal_config`: the cron run could not load its runtime config (no other gauge is pushed for it) |
 
 Backlog gauges: how big the queues are, rather than what the run did. Emitted on successful runs only (a fatal run has no summary).
 
