@@ -1,4 +1,4 @@
-import { FatalError, PlaylistFullError, VideoUnavailableError } from './types';
+import { FatalError, PlaylistFullError, PlaylistListError, VideoUnavailableError } from './types';
 import type { PlaylistItemRef } from './types';
 
 const FETCH_TIMEOUT_MS = 10_000;
@@ -209,8 +209,9 @@ export class YouTubeClient {
         }
         // 404 on a playlist we own should not happen unless the playlist was
         // deleted. Callers decide whether that is fatal for the run.
-        throw new FatalError(
-          'playlist_list_failed',
+        throw new PlaylistListError(
+          playlistId,
+          res.status,
           `playlistItems.list failed for ${playlistId}: ${res.status} ${failure.text}`,
         );
       }

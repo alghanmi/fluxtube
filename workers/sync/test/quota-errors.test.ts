@@ -4,8 +4,14 @@ import worker from '../src/index';
 import { createLogger } from '../src/logger';
 import { QueueState } from '../src/state';
 import { runSync } from '../src/sync';
-import { FatalError, PlaylistFullError, VideoUnavailableError } from '../src/types';
+import {
+  FatalError,
+  PlaylistFullError,
+  PlaylistListError,
+  VideoUnavailableError,
+} from '../src/types';
 import { YouTubeClient } from '../src/youtube';
+import type { Logger } from '../src/logger';
 import type { MinifluxClient } from '../src/miniflux';
 import type { CategoryPlaylistMapping, Env, MinifluxEntry } from '../src/types';
 import { resetV1Schema } from './testdb';
@@ -195,6 +201,16 @@ describe('YouTubeClient — quota reasons', () => {
     await expect(youtubeClient().listPlaylistItems('PLa')).rejects.toMatchObject({
       reason: 'playlist_list_failed',
     });
+  });
+
+  it('a failed list carries its HTTP status', async () => {
+    stubYouTube({ list: () => googleError(404, 'playlistNotFound') });
+    const err = await youtubeClient()
+      .listPlaylistItems('PLa')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PlaylistListError);
+    expect(err).toBeInstanceOf(FatalError);
+    expect(err).toMatchObject({ status: 404, playlistId: 'PLa' });
   });
 
   it('reads the reason from an error body longer than the message truncation', async () => {
@@ -395,6 +411,84 @@ describe('runSync — quota errors are fatal, never mark read', () => {
     // The row is untouched: nothing was decided about it.
     expect(await state.exists(300, 'PLold')).toBe(true);
   });
+});
+
+// ── Pass 2 names a listing failure by its real status ─────────────────────
+
+describe('runSync — Pass 2 listing failures', () => {
+  interface LoggedLine {
+    level: string;
+    event: string;
+    fields: Record<string, unknown>;
+  }
+
+  function recordingLogger(): { logger: Logger; lines: LoggedLine[] } {
+    const lines: LoggedLine[] = [];
+    const at =
+      (level: string) =>
+      (event: string, fields?: Record<string, unknown>): void => {
+        lines.push({ level, event, fields: fields ?? {} });
+      };
+    return {
+      lines,
+      logger: {
+        debug: at('debug'),
+        info: at('info'),
+        warn: at('warn'),
+        error: at('error'),
+        flush: () => {},
+      },
+    };
+  }
+
+  async function runWithStaleRow(listResponse: () => Response): Promise<LoggedLine[]> {
+    stubYouTube({ list: (id) => (id === 'PLold' ? listResponse() : Response.json({ items: [] })) });
+    const { client: miniflux } = fakeMiniflux([]);
+    const state = new QueueState(db);
+    await state.insert({
+      minifluxEntryId: 300,
+      youtubeVideoId: 'ccccccccccc',
+      youtubePlaylistId: 'PLold',
+      playlistItemId: 'PI3',
+      addedAt: 1,
+    });
+    const { logger: rec, lines } = recordingLogger();
+    const summary = await runSync(mapping, {
+      miniflux,
+      youtube: youtubeClient(),
+      state,
+      logger: rec,
+    });
+    expect(summary.pairs_skipped).toBe(1);
+    // Whatever the status, the rows stay and nothing is marked read.
+    expect(await state.exists(300, 'PLold')).toBe(true);
+    return lines;
+  }
+
+  it('404 logs pass2_playlist_missing with the clean-up hint', async () => {
+    const lines = await runWithStaleRow(() => googleError(404, 'playlistNotFound'));
+    const missing = lines.filter((l) => l.event === 'pass2_playlist_missing');
+    expect(missing).toHaveLength(1);
+    expect(missing[0]?.fields).toMatchObject({ playlist_id: 'PLold', status: 404 });
+    expect(String(missing[0]?.fields['hint'])).toContain('404');
+  });
+
+  for (const [status, reason] of [
+    [503, 'backendError'],
+    [403, 'forbidden'],
+    [429, 'tooManyRequests'],
+  ] as const) {
+    it(`${status} ${reason} logs a listing failure without the 404 hint`, async () => {
+      const lines = await runWithStaleRow(() => googleError(status, reason));
+      expect(lines.map((l) => l.event)).not.toContain('pass2_playlist_missing');
+      const failed = lines.filter(
+        (l) => l.event === 'youtube_list_playlist_failed' && l.fields['phase'] === 'pass2',
+      );
+      expect(failed).toHaveLength(1);
+      expect(failed[0]?.fields).toMatchObject({ playlist_id: 'PLold', status });
+      expect(failed[0]?.fields['hint']).toBeUndefined();
+    });
+  }
 });
 
 // ── Fatal runs report the quota they spent ────────────────────────────────
