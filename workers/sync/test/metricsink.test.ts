@@ -267,6 +267,34 @@ describe('emitRunMetrics — backlog gauges', () => {
     expect(metrics.find((m) => m.name === 'fluxtube.pairs.skipped')).toBeDefined();
   });
 
+  it('leaves out the Pass 2 gauges on a run that skipped Pass 2', () => {
+    const pushed: MetricSample[] = [];
+    const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };
+    emitRunMetrics(
+      sink,
+      { ...BACKLOG_SUMMARY, pass2_pending_removals: 0, pass2_ran: false },
+      'success',
+      new Date(),
+      { instance_id: 'test' },
+    );
+    const names = pushed.map((s) => s.name);
+    expect(names).not.toContain('fluxtube.pass2.pending_removals');
+    expect(names).not.toContain('fluxtube.tracked.rows');
+    // Pass 1 still listed the playlists and the categories, and its skips count.
+    expect(names.filter((n) => n === 'fluxtube.playlist.items')).toHaveLength(2);
+    expect(names).toContain('fluxtube.unread.entries');
+    expect(names).toContain('fluxtube.pairs.skipped');
+  });
+
+  it('keeps the Pass 2 gauges on a run that ran Pass 2', () => {
+    const pushed: MetricSample[] = [];
+    const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };
+    emitRunMetrics(sink, { ...BACKLOG_SUMMARY, pass2_ran: true }, 'success', new Date());
+    const names = pushed.map((s) => s.name);
+    expect(names).toContain('fluxtube.pass2.pending_removals');
+    expect(names).toContain('fluxtube.tracked.rows');
+  });
+
   it('emits no backlog samples when the summary omits them', () => {
     const pushed: MetricSample[] = [];
     const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };

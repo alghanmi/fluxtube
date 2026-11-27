@@ -182,6 +182,12 @@ export type RunOutcome =
  * the `fluxtube.pass2.pending_removals` / `fluxtube.pairs.skipped`
  * scalars). All samples share the same timestamp so they line up on the
  * dashboard's time axis. `outcome` labels the `fluxtube.runs` gauge.
+ *
+ * `fluxtube.tracked.rows` and `fluxtube.pass2.pending_removals` measure
+ * what Pass 2 found, so they are left out of a run that skipped Pass 2
+ * (`pass2_ran: false`, see `PASS2_EVERY_N_RUNS`): a 0 there would read as
+ * "nothing pending" when nothing was checked. Rules and panels over them
+ * use a window longer than the Pass 2 interval.
  */
 export function emitRunMetrics(
   sink: MetricsSink,
@@ -218,13 +224,16 @@ export function emitRunMetrics(
   for (const [playlistId, n] of Object.entries(summary.playlist_items ?? {})) {
     push('fluxtube.playlist.items', n, { playlist_id: playlistId });
   }
-  for (const [playlistId, n] of Object.entries(summary.tracked_rows ?? {})) {
-    push('fluxtube.tracked.rows', n, { playlist_id: playlistId });
+  const pass2Ran = summary.pass2_ran !== false;
+  if (pass2Ran) {
+    for (const [playlistId, n] of Object.entries(summary.tracked_rows ?? {})) {
+      push('fluxtube.tracked.rows', n, { playlist_id: playlistId });
+    }
   }
   for (const [category, n] of Object.entries(summary.unread_entries ?? {})) {
     push('fluxtube.unread.entries', n, { category });
   }
-  if (summary.pass2_pending_removals !== undefined) {
+  if (pass2Ran && summary.pass2_pending_removals !== undefined) {
     push('fluxtube.pass2.pending_removals', summary.pass2_pending_removals);
   }
   if (summary.pairs_skipped !== undefined) {
@@ -277,6 +286,11 @@ export interface RunMetricsInput {
   unread_entries?: Record<string, number>;
   pass2_pending_removals?: number;
   pairs_skipped?: number;
+  /**
+   * False when the run left out Pass 2. Omitted means it ran, for callers
+   * without the field.
+   */
+  pass2_ran?: boolean;
 }
 
 function toAttributes(attrs: Record<string, string> | undefined): OtlpAttribute[] {
