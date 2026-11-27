@@ -22,7 +22,7 @@ On each cron tick (every 30 minutes by default):
 1. **Pass 1, add.** For each configured `(category, playlist)` pair, fetch the unread Miniflux entries. For every YouTube video that is not already in the playlist, call `playlistItems.insert` and record a row in D1.
 2. **Pass 2, remove.** For each tracked row, check whether the video is still in its playlist. If you have removed it, mark the Miniflux entry read and delete the D1 row.
 
-Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothing could be added, the listing is skipped to save quota. Pass 2 runs on every scheduled run by default. Set the `pass2_every_n_runs` Terraform input (the `PASS2_EVERY_N_RUNS` binding) to `N` to run it on every Nth run instead: on the default `*/30` schedule, `4` notices a video you removed within 2 hours instead of 30 minutes, for about a quarter of Pass 2's list quota. A manual `POST /sync` always runs Pass 2.
+Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothing could be added, the listing is skipped to save quota. Pass 2 runs on every 4th scheduled run by default: on the default `*/30` schedule, a video you removed is noticed within 2 hours, for about a quarter of the list quota running it every run would cost. The `pass2_every_n_runs` Terraform input (the `PASS2_EVERY_N_RUNS` binding) sets N; `1` runs Pass 2 on every run. A manual `POST /sync` always runs Pass 2.
 
 Pass 1 only adds and Pass 2 only removes. FluxTube never deletes from a playlist: you removing a video is the signal. [`docs/architecture.md`](./docs/architecture.md) covers the algorithm, the quota budget, dual-mode config, encryption at rest and backups.
 

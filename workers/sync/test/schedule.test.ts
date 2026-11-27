@@ -1,18 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { cronIntervalMinutes, decidePass2, parseEveryN } from '../src/schedule';
+import {
+  DEFAULT_PASS2_EVERY_N_RUNS,
+  cronIntervalMinutes,
+  decidePass2,
+  parseEveryN,
+} from '../src/schedule';
 
 const HALF_HOUR = 30 * 60_000;
 // 2026-01-01T00:00:00Z — a multiple of 2 h since the epoch.
 const MIDNIGHT = Date.UTC(2026, 0, 1);
 
 describe('parseEveryN', () => {
-  it('defaults to 1 when unset, empty or invalid', () => {
+  it('defaults to 4 when unset, empty or invalid', () => {
+    expect(DEFAULT_PASS2_EVERY_N_RUNS).toBe(4);
     for (const raw of [undefined, '', '  ', '0', '-2', '1.5', 'four']) {
-      expect(parseEveryN(raw)).toBe(1);
+      expect(parseEveryN(raw)).toBe(4);
     }
   });
 
   it('accepts a positive integer', () => {
+    expect(parseEveryN('1')).toBe(1);
     expect(parseEveryN('4')).toBe(4);
     expect(parseEveryN(' 2 ')).toBe(2);
   });
