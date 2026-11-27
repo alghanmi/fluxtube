@@ -110,9 +110,10 @@ Pinned versions — don't drift without explicit instruction:
 │   ├── astro.config.mjs
 │   ├── package.json                   # @fluxtube/site
 │   ├── tsconfig.json
-│   ├── public/                        # robots.txt, .well-known/security.txt, _headers
+│   ├── public/                        # robots.txt, .well-known/security.txt, _headers, fonts/*-OFL.txt
 │   └── src/
 │       ├── layouts/BaseLayout.astro
+│       ├── styles/fonts.css           # self-hosted @font-face (Fraunces, IBM Plex Mono via @fontsource)
 │       ├── styles/global.css          # design tokens (Fraunces + IBM Plex Mono, ink-red accent)
 │       └── pages/
 │           ├── index.astro            # landing
