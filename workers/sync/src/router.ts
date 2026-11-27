@@ -58,14 +58,7 @@ export async function handleFetch(
           reason,
           message: err instanceof Error ? err.message : String(err),
         });
-        if (metrics) {
-          metrics.push({
-            name: 'fluxtube.runs',
-            value: 1,
-            ts: startedAt,
-            attributes: { ...(metricCommonAttributes ?? {}), outcome: fatalOutcomeAttr(reason) },
-          });
-        }
+        if (metrics) pushFatalRunMetrics(metrics, deps, reason, startedAt, metricCommonAttributes);
         return jsonResponse(
           {
             status: 'failed',
@@ -87,14 +80,8 @@ export async function handleFetch(
         })
         .catch((err) => {
           const reason = err instanceof FatalError ? err.reason : undefined;
-          if (metrics) {
-            metrics.push({
-              name: 'fluxtube.runs',
-              value: 1,
-              ts: startedAt,
-              attributes: { ...(metricCommonAttributes ?? {}), outcome: fatalOutcomeAttr(reason) },
-            });
-          }
+          if (metrics)
+            pushFatalRunMetrics(metrics, deps, reason, startedAt, metricCommonAttributes);
           logger.error('manual_sync_failed', {
             request_id: requestId,
             reason,
@@ -120,6 +107,32 @@ export async function handleFetch(
   }
 
   return jsonResponse({ error: 'not_found' }, 404);
+}
+
+/**
+ * A failed run has no summary, but it still counts as a run and the quota it
+ * spent before failing is real spend: push `fluxtube.runs` with the fatal
+ * outcome and `fluxtube.quota.used` from the YouTube client.
+ */
+function pushFatalRunMetrics(
+  metrics: MetricsSink,
+  deps: RouterDeps,
+  reason: string | undefined,
+  startedAt: Date,
+  commonAttributes: Record<string, string> | undefined,
+): void {
+  metrics.push({
+    name: 'fluxtube.runs',
+    value: 1,
+    ts: startedAt,
+    attributes: { ...(commonAttributes ?? {}), outcome: fatalOutcomeAttr(reason) },
+  });
+  metrics.push({
+    name: 'fluxtube.quota.used',
+    value: deps.youtube.quotaUsed,
+    ts: startedAt,
+    attributes: { ...(commonAttributes ?? {}) },
+  });
 }
 
 function fatalOutcomeAttr(

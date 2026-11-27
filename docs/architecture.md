@@ -70,21 +70,23 @@ For each `(category, playlist, skip_shorts?)` in the mapping:
 
 1. Resolve category name → ID via Miniflux's `/v1/categories`.
 2. Fetch unread entries in that category, paginated 100 at a time, **oldest first** so playlist order is chronological.
-3. Fetch current YouTube playlist contents (once per unique `playlist_id` per run, cached).
+3. Fetch current YouTube playlist contents (once per unique `playlist_id` per run, cached). A 5xx page is retried once after a short wait. If the listing still fails (5xx, or a transient 404), log `youtube_list_playlist_failed` with `phase: "pass1"`, count the pair in `pairs_skipped` and move on to the next pair; the next run retries it. Quota and auth failures still abort the run.
 4. For each entry, parse the URL with `extractVideo(url)` → `{ videoId, isShort } | null`:
-   - If parse fails → log `not_a_youtube_url` and continue (channel pages, malformed links, etc.).
+   - If parse fails → count it in the run summary's `skipped_not_youtube`, log `not_a_youtube_url` at **debug** and continue (channel pages, malformed links, etc.). The entry is not marked read (it may be a post you want to read in Miniflux), so it is counted again on every run; `GET /audit` lists these entries per pair.
    - If `pair.skipShorts && isShort` → `miniflux.markRead([entry.id])`, log `skipped_short`, continue.
-   - If `state.exists(entry.id, playlist_id)` → log `skipped_tracked`, continue.
+   - If the entry is already tracked for this playlist → log `skipped_tracked`, continue. _(Checked in memory against the playlist's tracked entry ids, loaded with one D1 query per unique playlist per run, so lookups do not grow with the unwatched backlog.)_
    - If `videoId` is already in the playlist → backfill the D1 row using the real `playlistItemId` from the `playlistItems.list` response, log `tracked_existing_in_playlist`, continue. _(Handles the user adding videos manually and prior-run D1 rows that were lost.)_
    - Otherwise: `youtube.insertPlaylistItem(playlist_id, videoId)`, then `state.insert(...)`, log `added`. **Push the new item into the cached playlist list** so Pass 2 doesn't immediately think it's missing.
 
 `VideoUnavailableError` (404 / 403 on insert — video is private / deleted / region-locked) is caught and treated as terminal: `miniflux.markRead([entry.id])`, log `skipped_unavailable`. The 4xx tells us the entry will never be watchable.
 
-`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows.
+YouTube also answers 403 when the quota is exhausted or a rate limit trips, so the status alone is not enough. Every non-2xx from `playlistItems.insert` and `playlistItems.list` is classified by `error.errors[0].reason` first: `quotaExceeded`, `dailyLimitExceeded`, `rateLimitExceeded` and `userRateLimitExceeded` become `FatalError('quota_exhausted')`, and the entry stays unread for a later run. Only the remaining 404 / 403 reasons on insert are `VideoUnavailableError`.
+
+`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows. A fatal run still pushes `fluxtube.runs` (with the fatal outcome) and `fluxtube.quota.used` (the units spent before it failed).
 
 ### Pass 2 — detect removals across all tracked playlists
 
-For each distinct `playlist_id` in D1:
+On scheduled runs, only when `PASS2_EVERY_N_RUNS` says this run is due (see [YouTube API quota budget](#youtube-api-quota-budget)); otherwise the run logs `pass2_skipped`. For each distinct `playlist_id` in D1:
 
 1. Fetch the playlist's current videos.
 2. Load all tracked rows for that playlist.
@@ -102,6 +104,7 @@ The mark-read-before-delete order is load-bearing. The earlier version of this c
 The mark-read decision depends on a relational question: _"does any tracking row still exist for entry X across **any** playlist?"_ Compound primary key `(miniflux_entry_id, youtube_playlist_id)`, plus an index on each column individually, supports both halves:
 
 - `hasOtherRowsForEntry(entry_id, exclude_playlist_id)` for the mark-read predicate.
+- `entryIdsForPlaylist(playlist_id)` for Pass 1's tracked check (one query per playlist, then in memory).
 - `rowsForPlaylist(playlist_id)` for Pass 2 iteration.
 - `allPlaylistIds()` for Pass 2's outer loop.
 
@@ -220,12 +223,17 @@ The mapping table's compound uniqueness (`miniflux_instance_id, miniflux_categor
 
 10,000 units per day default. Per operation:
 
-| Operation              | Cost | Frequency                        |
-| ---------------------- | ---- | -------------------------------- |
-| `playlistItems.list`   | 1    | Once per unique playlist per run |
-| `playlistItems.insert` | 50   | Once per new video               |
+| Operation              | Cost           | Frequency                                                                                                                                      |
+| ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `playlistItems.list`   | 1 per 50 items | Pass 1: once per unique playlist per run, only if an unread entry is untracked. Pass 2: once per tracked playlist, on runs that include Pass 2 |
+| `playlistItems.insert` | 50             | Once per new video                                                                                                                             |
 
-At 48 runs/day with moderate volume (~10 new videos), expected daily burn is well under 1,000 units. The Worker aborts the current run with `FatalError('quota_exhausted')` if it crosses 8,000 — that gives a 20% reserve for the rest of the day.
+At 48 runs/day with moderate volume (~10 new videos), expected daily burn is well under 1,000 units. The Worker aborts the current run with `FatalError('quota_exhausted')` if that run alone crosses 8,000 units. The counter is per run: it cannot see what earlier runs or the dashboard Worker spent, so the daily limit itself is detected from YouTube's answer. A `quotaExceeded` / `dailyLimitExceeded` / rate-limit reason on any call ends the run with the same `quota_exhausted` outcome, without marking anything read.
+
+Listing is the cost that grows on its own: unwatched videos stay in the playlist, so each listing of a playlist costs one more unit for every 50 videos you have not watched, on every run. Two things keep that in check:
+
+- **Pass 1 skips listings that cannot change anything.** A pair's playlist is listed only when at least one unread entry (a YouTube URL the pair would not drop as a Short) has no D1 row. When every unread entry is already tracked, nothing could be added or backfilled, so the list call is skipped and counted in `playlist_lists_skipped`.
+- **Pass 2 can run on every Nth scheduled run.** `PASS2_EVERY_N_RUNS` (Terraform `pass2_every_n_runs`, default `1` = every run) is decided from the cron's scheduled time, with no state: the schedule is cut into slots of the cron's interval counted from the Unix epoch, and Pass 2 runs in slots whose index is a multiple of N. With N = 4 on `*/30`, that is the runs at 00:00, 02:00, 04:00 … UTC, and a removal is noticed within 2 hours instead of 30 minutes. The interval is read from a `*/M * * * *` expression (M dividing 60); any other schedule logs `pass2_every_n_unsupported_cron` and runs Pass 2 every run. A manual `POST /sync` always runs Pass 2.
 
 Two things we explicitly _don't_ do:
 
@@ -236,15 +244,16 @@ Two things we explicitly _don't_ do:
 
 ## Failure modes and recovery
 
-| Failure                                          | Symptom                                                                                      | Recovery                                                                                                                                                                   |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| YouTube refresh token revoked                    | `invalid_grant` in logs → `HEARTBEAT_URL_AUTH/fail` fires within one tick                    | Sign into `/dashboard/settings` → **Reconnect YouTube** (walks OAuth, writes fresh token to D1 encrypted). Post-verification the token no longer expires on a fixed cycle. |
-| YouTube quota exhausted                          | `quota_exhausted` → `HEARTBEAT_URL_QUOTA/fail`                                               | Wait until midnight Pacific; quota resets daily                                                                                                                            |
-| Miniflux transient 5xx mid-run                   | One or more `entry_processing_failed` / `removal_processing_failed` log lines; run continues | Next cron tick picks up where this one left off                                                                                                                            |
-| Video unavailable on YouTube (private / deleted) | `skipped_unavailable` log line; entry marked read                                            | Nothing to do — terminal state                                                                                                                                             |
-| Miniflux entry deleted while still in D1         | `entry_gone_from_miniflux` log line; D1 row cleaned up                                       | Nothing to do — terminal state                                                                                                                                             |
-| D1 transient error                               | One log line per failed row; run continues                                                   | Idempotent, next tick reconciles                                                                                                                                           |
-| Worker cron didn't fire                          | Healthchecks.io main check goes red after 35 min                                             | Check Cloudflare dashboard → Cron Triggers                                                                                                                                 |
+| Failure                                             | Symptom                                                                                                        | Recovery                                                                                                                                                                   |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| YouTube refresh token revoked                       | `invalid_grant` in logs → `HEARTBEAT_URL_AUTH/fail` fires within one tick                                      | Sign into `/dashboard/settings` → **Reconnect YouTube** (walks OAuth, writes fresh token to D1 encrypted). Post-verification the token no longer expires on a fixed cycle. |
+| YouTube quota exhausted or rate-limited             | `quota_exhausted` → `HEARTBEAT_URL_QUOTA/fail`; no entry is marked read                                        | Wait until midnight Pacific; quota resets daily                                                                                                                            |
+| YouTube `playlistItems.list` fails for one playlist | `youtube_list_playlist_failed` log line; that pair is skipped (`pairs_skipped`), the rest of the run continues | Next cron tick retries. If it repeats for a mapped playlist, check the playlist still exists                                                                               |
+| Miniflux transient 5xx mid-run                      | One or more `entry_processing_failed` / `removal_processing_failed` log lines; run continues                   | Next cron tick picks up where this one left off                                                                                                                            |
+| Video unavailable on YouTube (private / deleted)    | `skipped_unavailable` log line; entry marked read                                                              | Nothing to do — terminal state                                                                                                                                             |
+| Miniflux entry deleted while still in D1            | `entry_gone_from_miniflux` log line; D1 row cleaned up                                                         | Nothing to do — terminal state                                                                                                                                             |
+| D1 transient error                                  | One log line per failed row; run continues                                                                     | Idempotent, next tick reconciles                                                                                                                                           |
+| Worker cron didn't fire                             | Healthchecks.io main check goes red after 35 min                                                               | Check Cloudflare dashboard → Cron Triggers                                                                                                                                 |
 
 The **`/audit`** endpoint is the operator's tool for reconciling drift after these failures. It returns a per-pair JSON dump showing, separately:
 

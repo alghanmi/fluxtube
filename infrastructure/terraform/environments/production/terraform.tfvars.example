@@ -31,6 +31,7 @@ history_window   = 10
 miniflux_url              = "https://reader.example.com"
 category_playlist_mapping = "[{\"category\":\"YouTube — Tech\",\"playlist_id\":\"PLxxxxxxxxxxxxxxxx\"}]"
 sync_log_level            = "info"
+pass2_every_n_runs        = 1 # 4 on */30 = removals noticed within 2 h, less list quota
 cron_schedule             = "*/30 * * * *"
 cron_enabled              = true
 

@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../src/logger';
+import type { LogEntry, LogSink } from '../src/logsink';
 import { QueueState } from '../src/state';
 import { runSync } from '../src/sync';
 import { FatalError, MinifluxEntryNotFoundError, VideoUnavailableError } from '../src/types';
@@ -318,6 +319,32 @@ describe('runSync — Pass 1: add new videos', () => {
     expect(inserted).toEqual([{ playlistId: 'PLa', videoId: 'aaaaaaaaaaa' }]);
   });
 
+  it('not_a_youtube_url: two runs over the same entry emit no warn line and count it each run', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux, marked } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: {
+        1: [{ id: 100, url: 'https://example.com/article', title: 'Post', status: 'unread' }],
+      },
+    });
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [] } });
+    const entries: LogEntry[] = [];
+    const sink: LogSink = { push: (e) => entries.push(e), flush: () => {} };
+    const debugLogger = createLogger('debug', sink);
+
+    const state = new QueueState(db);
+    const first = await runSync(mapping, { miniflux, youtube, state, logger: debugLogger });
+    const second = await runSync(mapping, { miniflux, youtube, state, logger: debugLogger });
+
+    expect(first.skipped_not_youtube).toBe(1);
+    expect(second.skipped_not_youtube).toBe(1);
+    const lines = entries.filter((e) => e.event === 'not_a_youtube_url');
+    expect(lines).toHaveLength(2);
+    expect(lines.filter((e) => e.level === 'warn' || e.level === 'error')).toHaveLength(0);
+    // Never marked read: it may be a post the user wants to read.
+    expect(marked).toEqual([]);
+  });
+
   it('warns and continues when a configured Miniflux category does not exist', async () => {
     const mapping: CategoryPlaylistMapping[] = [
       { category: 'Missing', playlistId: 'PLa' },
@@ -348,7 +375,11 @@ describe('runSync — Pass 1: add new videos', () => {
         { id: 1, title: 'A' },
         { id: 2, title: 'B' },
       ],
-      unreadByCategory: { 1: [], 2: [] },
+      // Untracked entries in both categories, so both pairs need the listing.
+      unreadByCategory: {
+        1: [{ id: 100, url: 'https://youtu.be/aaaaaaaaaaa', title: 'A', status: 'unread' }],
+        2: [{ id: 200, url: 'https://youtu.be/bbbbbbbbbbb', title: 'B', status: 'unread' }],
+      },
     });
     const { client: youtube } = fakeYouTube({ initialItems: { PLshared: [] } });
 
@@ -382,6 +413,258 @@ describe('runSync — Pass 1: add new videos', () => {
     expect(marked).toEqual([]); // no premature mark-read
     expect(await state.exists(100, 'PLa')).toBe(true);
     expect(await state.exists(101, 'PLa')).toBe(true);
+  });
+});
+
+/** Wrap the test D1 binding so every prepared statement's SQL is recorded. */
+function countingDb(): { db: D1Database; queries: string[] } {
+  const queries: string[] = [];
+  const wrapped = {
+    prepare: (sql: string) => {
+      queries.push(sql);
+      return db.prepare(sql);
+    },
+  } as unknown as D1Database;
+  return { db: wrapped, queries };
+}
+
+describe('runSync — Pass 1 tracked-entry lookups', () => {
+  async function runWithTracked(n: number): Promise<string[]> {
+    await db.prepare('DELETE FROM queue').run();
+    const mapping: CategoryPlaylistMapping[] = [
+      { category: 'A', playlistId: 'PLa' },
+      { category: 'B', playlistId: 'PLb' },
+    ];
+    const entriesA: MinifluxEntry[] = [];
+    const itemsA: PlaylistItemRef[] = [];
+    const seed = new QueueState(db);
+    for (let i = 0; i < n; i++) {
+      const videoId = `v${String(i).padStart(10, '0')}`;
+      entriesA.push({
+        id: 1000 + i,
+        url: `https://youtu.be/${videoId}`,
+        title: 'T',
+        status: 'unread',
+      });
+      itemsA.push({ playlistItemId: `PI_${i}`, videoId });
+      await seed.insert({
+        minifluxEntryId: 1000 + i,
+        youtubeVideoId: videoId,
+        youtubePlaylistId: 'PLa',
+        playlistItemId: `PI_${i}`,
+        addedAt: 1,
+      });
+    }
+    const { client: miniflux } = fakeMiniflux({
+      categories: [
+        { id: 1, title: 'A' },
+        { id: 2, title: 'B' },
+      ],
+      unreadByCategory: { 1: entriesA, 2: [] },
+    });
+    const { client: youtube, inserted } = fakeYouTube({ initialItems: { PLa: itemsA, PLb: [] } });
+    const { db: counted, queries } = countingDb();
+    const summary = await runSync(mapping, {
+      miniflux,
+      youtube,
+      state: new QueueState(counted),
+      logger,
+    });
+    expect(inserted).toEqual([]);
+    expect(summary.skipped_tracked).toBe(n);
+    return queries;
+  }
+
+  it('makes one tracked-entry query per pair, however many unread entries are tracked', async () => {
+    const few = await runWithTracked(3);
+    const many = await runWithTracked(30);
+
+    const lookups = many.filter((q) => q.includes('SELECT miniflux_entry_id FROM queue'));
+    expect(lookups).toHaveLength(2);
+    // No per-entry exists() lookups.
+    expect(many.some((q) => q.includes('miniflux_entry_id = ? AND youtube_playlist_id = ?'))).toBe(
+      false,
+    );
+    // Total D1 statements do not grow with the backlog.
+    expect(many).toHaveLength(few.length);
+  });
+});
+
+describe('runSync — pass1 playlist list failures', () => {
+  it('pass1: a failed playlist listing skips that pair and the run still succeeds', async () => {
+    const mapping: CategoryPlaylistMapping[] = [
+      { category: 'A', playlistId: 'PLbroken' },
+      { category: 'B', playlistId: 'PLb' },
+    ];
+    const { client: miniflux, marked } = fakeMiniflux({
+      categories: [
+        { id: 1, title: 'A' },
+        { id: 2, title: 'B' },
+      ],
+      unreadByCategory: {
+        1: [{ id: 100, url: 'https://youtu.be/aaaaaaaaaaa', title: 'A', status: 'unread' }],
+        2: [{ id: 200, url: 'https://youtu.be/bbbbbbbbbbb', title: 'B', status: 'unread' }],
+      },
+    });
+    const { client: youtube, inserted } = fakeYouTube({
+      initialItems: { PLb: [] },
+      listFatalByPlaylist: new Map([
+        ['PLbroken', new FatalError('playlist_list_failed', 'simulated 500 backendError')],
+      ]),
+    });
+
+    const state = new QueueState(db);
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(inserted).toEqual([{ playlistId: 'PLb', videoId: 'bbbbbbbbbbb' }]);
+    expect(summary.pairs_skipped).toBe(1);
+    expect(summary.added).toBe(1);
+    // Nothing about the skipped pair's entry was decided.
+    expect(marked).toEqual([]);
+    expect(await state.exists(100, 'PLbroken')).toBe(false);
+  });
+
+  it('pass1: quota and auth failures on a listing still abort the run', async () => {
+    for (const reason of ['quota_exhausted', 'invalid_grant']) {
+      const mapping: CategoryPlaylistMapping[] = [
+        { category: 'A', playlistId: 'PLa' },
+        { category: 'B', playlistId: 'PLb' },
+      ];
+      const { client: miniflux } = fakeMiniflux({
+        categories: [
+          { id: 1, title: 'A' },
+          { id: 2, title: 'B' },
+        ],
+        unreadByCategory: {
+          1: [{ id: 100, url: 'https://youtu.be/aaaaaaaaaaa', title: 'A', status: 'unread' }],
+          2: [],
+        },
+      });
+      const { client: youtube } = fakeYouTube({
+        initialItems: { PLb: [] },
+        listFatalByPlaylist: new Map([['PLa', new FatalError(reason, 'simulated')]]),
+      });
+      const state = new QueueState(db);
+      await expect(runSync(mapping, { miniflux, youtube, state, logger })).rejects.toMatchObject({
+        reason,
+      });
+    }
+  });
+});
+
+describe('runSync — quota: skip listings that cannot change anything', () => {
+  const tracked = {
+    id: 100,
+    url: 'https://youtu.be/aaaaaaaaaaa',
+    title: 'A',
+    status: 'unread' as const,
+  };
+
+  async function seedTracked(state: QueueState): Promise<void> {
+    await state.insert({
+      minifluxEntryId: 100,
+      youtubeVideoId: 'aaaaaaaaaaa',
+      youtubePlaylistId: 'PLa',
+      playlistItemId: 'PI1',
+      addedAt: 1,
+    });
+  }
+
+  it('quota: Pass 1 does not list a playlist when every unread entry is tracked', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: {
+        1: [tracked, { id: 101, url: 'https://example.com/post', title: 'P', status: 'unread' }],
+      },
+    });
+    const { client: youtube } = fakeYouTube({
+      initialItems: { PLa: [{ playlistItemId: 'PI1', videoId: 'aaaaaaaaaaa' }] },
+    });
+    const state = new QueueState(db);
+    await seedTracked(state);
+
+    const summary = await runSync(
+      mapping,
+      { miniflux, youtube, state, logger },
+      { runPass2: false },
+    );
+    expect(youtube.listPlaylistItems).not.toHaveBeenCalled();
+    expect(summary.playlist_lists_skipped).toBe(1);
+    expect(summary.skipped_tracked).toBe(1);
+  });
+
+  it('quota: Pass 1 lists the playlist when one unread entry is untracked', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: {
+        1: [
+          tracked,
+          { id: 101, url: 'https://youtu.be/bbbbbbbbbbb', title: 'B', status: 'unread' },
+        ],
+      },
+    });
+    const { client: youtube, inserted } = fakeYouTube({
+      initialItems: { PLa: [{ playlistItemId: 'PI1', videoId: 'aaaaaaaaaaa' }] },
+    });
+    const state = new QueueState(db);
+    await seedTracked(state);
+
+    const summary = await runSync(
+      mapping,
+      { miniflux, youtube, state, logger },
+      { runPass2: false },
+    );
+    expect(youtube.listPlaylistItems).toHaveBeenCalledTimes(1);
+    expect(summary.playlist_lists_skipped).toBe(0);
+    expect(inserted).toEqual([{ playlistId: 'PLa', videoId: 'bbbbbbbbbbb' }]);
+  });
+
+  it('quota: a listing skipped in Pass 1 is not mistaken for an empty playlist in Pass 2', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux, marked } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: { 1: [tracked] },
+    });
+    const { client: youtube } = fakeYouTube({
+      initialItems: { PLa: [{ playlistItemId: 'PI1', videoId: 'aaaaaaaaaaa' }] },
+    });
+    const state = new QueueState(db);
+    await seedTracked(state);
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+    expect(summary.pass2_ran).toBe(true);
+    // Pass 2 listed the playlist itself and found the video still there.
+    expect(youtube.listPlaylistItems).toHaveBeenCalledTimes(1);
+    expect(marked).toEqual([]);
+    expect(await state.exists(100, 'PLa')).toBe(true);
+  });
+
+  it('quota: runPass2 false leaves removals for a later run', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux, marked } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: { 1: [] },
+    });
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [] } });
+    const state = new QueueState(db);
+    await seedTracked(state);
+
+    const skipped = await runSync(
+      mapping,
+      { miniflux, youtube, state, logger },
+      { runPass2: false },
+    );
+    expect(skipped.pass2_ran).toBe(false);
+    expect(marked).toEqual([]);
+    expect(youtube.listPlaylistItems).not.toHaveBeenCalled();
+    expect(await state.exists(100, 'PLa')).toBe(true);
+
+    const due = await runSync(mapping, { miniflux, youtube, state, logger });
+    expect(due.pass2_ran).toBe(true);
+    expect(marked).toEqual([100]);
+    expect(await state.exists(100, 'PLa')).toBe(false);
   });
 });
 
@@ -555,7 +838,9 @@ describe('runSync — fatal errors', () => {
     const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
     const { client: miniflux } = fakeMiniflux({
       categories: [{ id: 1, title: 'X' }],
-      unreadByCategory: { 1: [] },
+      unreadByCategory: {
+        1: [{ id: 100, url: 'https://youtu.be/aaaaaaaaaaa', title: 'A', status: 'unread' }],
+      },
     });
     const { client: youtube } = fakeYouTube({ initialItems: { PLa: [] }, fatalOnList: true });
 
