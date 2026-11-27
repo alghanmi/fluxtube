@@ -147,8 +147,12 @@ export default {
       ctx.waitUntil(ping(env.HEARTBEAT_URL, 'start', logger));
     }
 
+    // Held outside the try so the fatal path can still read how much quota
+    // the failed run spent (YouTubeClient.quotaUsed).
+    let deps: SyncDeps | undefined;
     try {
-      const summary = await runSync(runtime.mappings, buildDeps(runtime, env, logger));
+      deps = buildDeps(runtime, env, logger);
+      const summary = await runSync(runtime.mappings, deps);
 
       if (metrics) {
         emitRunMetrics(metrics, summary, 'success', startedAt, commonAttributes);
@@ -187,7 +191,8 @@ export default {
       }
       // Emit the fluxtube.runs metric with the failure outcome so the
       // success-rate panel reflects the run. We don't emit the per-summary
-      // gauges — runSync didn't return a summary.
+      // gauges — runSync didn't return a summary — but the quota the run
+      // spent before failing is real spend, so it is pushed too.
       if (metrics) {
         metrics.push({
           name: 'fluxtube.runs',
@@ -195,6 +200,14 @@ export default {
           ts: startedAt,
           attributes: { ...commonAttributes, outcome: fatalOutcome(err) },
         });
+        if (deps) {
+          metrics.push({
+            name: 'fluxtube.quota.used',
+            value: deps.youtube.quotaUsed,
+            ts: startedAt,
+            attributes: { ...commonAttributes },
+          });
+        }
         metrics.flush(ctx);
       }
       logger.flush(ctx);

@@ -80,7 +80,9 @@ For each `(category, playlist, skip_shorts?)` in the mapping:
 
 `VideoUnavailableError` (404 / 403 on insert — video is private / deleted / region-locked) is caught and treated as terminal: `miniflux.markRead([entry.id])`, log `skipped_unavailable`. The 4xx tells us the entry will never be watchable.
 
-`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows.
+YouTube also answers 403 when the quota is exhausted or a rate limit trips, so the status alone is not enough. Every non-2xx from `playlistItems.insert` and `playlistItems.list` is classified by `error.errors[0].reason` first: `quotaExceeded`, `dailyLimitExceeded`, `rateLimitExceeded` and `userRateLimitExceeded` become `FatalError('quota_exhausted')`, and the entry stays unread for a later run. Only the remaining 404 / 403 reasons on insert are `VideoUnavailableError`.
+
+`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows. A fatal run still pushes `fluxtube.runs` (with the fatal outcome) and `fluxtube.quota.used` (the units spent before it failed).
 
 ### Pass 2 — detect removals across all tracked playlists
 
@@ -225,7 +227,7 @@ The mapping table's compound uniqueness (`miniflux_instance_id, miniflux_categor
 | `playlistItems.list`   | 1    | Once per unique playlist per run |
 | `playlistItems.insert` | 50   | Once per new video               |
 
-At 48 runs/day with moderate volume (~10 new videos), expected daily burn is well under 1,000 units. The Worker aborts the current run with `FatalError('quota_exhausted')` if it crosses 8,000 — that gives a 20% reserve for the rest of the day.
+At 48 runs/day with moderate volume (~10 new videos), expected daily burn is well under 1,000 units. The Worker aborts the current run with `FatalError('quota_exhausted')` if that run alone crosses 8,000 units. The counter is per run: it cannot see what earlier runs or the dashboard Worker spent, so the daily limit itself is detected from YouTube's answer. A `quotaExceeded` / `dailyLimitExceeded` / rate-limit reason on any call ends the run with the same `quota_exhausted` outcome, without marking anything read.
 
 Two things we explicitly _don't_ do:
 
@@ -239,7 +241,7 @@ Two things we explicitly _don't_ do:
 | Failure                                          | Symptom                                                                                      | Recovery                                                                                                                                                                   |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | YouTube refresh token revoked                    | `invalid_grant` in logs → `HEARTBEAT_URL_AUTH/fail` fires within one tick                    | Sign into `/dashboard/settings` → **Reconnect YouTube** (walks OAuth, writes fresh token to D1 encrypted). Post-verification the token no longer expires on a fixed cycle. |
-| YouTube quota exhausted                          | `quota_exhausted` → `HEARTBEAT_URL_QUOTA/fail`                                               | Wait until midnight Pacific; quota resets daily                                                                                                                            |
+| YouTube quota exhausted or rate-limited          | `quota_exhausted` → `HEARTBEAT_URL_QUOTA/fail`; no entry is marked read                      | Wait until midnight Pacific; quota resets daily                                                                                                                            |
 | Miniflux transient 5xx mid-run                   | One or more `entry_processing_failed` / `removal_processing_failed` log lines; run continues | Next cron tick picks up where this one left off                                                                                                                            |
 | Video unavailable on YouTube (private / deleted) | `skipped_unavailable` log line; entry marked read                                            | Nothing to do — terminal state                                                                                                                                             |
 | Miniflux entry deleted while still in D1         | `entry_gone_from_miniflux` log line; D1 row cleaned up                                       | Nothing to do — terminal state                                                                                                                                             |
