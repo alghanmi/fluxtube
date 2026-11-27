@@ -29,6 +29,11 @@ export interface RunSummary {
   skipped_shorts: number;
   entry_errors: number;
   removal_errors: number;
+  /**
+   * Mapped pairs Pass 1 skipped entirely this run: category missing in
+   * Miniflux, unread listing failed, or the playlist listing failed.
+   */
+  pairs_skipped: number;
   quota_used: number;
   duration_ms: number;
 }
@@ -43,6 +48,7 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
     skipped_shorts: 0,
     entry_errors: 0,
     removal_errors: 0,
+    pairs_skipped: 0,
   };
 }
 
@@ -97,6 +103,7 @@ export async function runSync(
         category: pair.category,
         playlist_id: pair.playlistId,
       });
+      counts.pairs_skipped++;
       continue;
     }
 
@@ -109,6 +116,7 @@ export async function runSync(
         category_id: categoryId,
         error: errMsg(err),
       });
+      counts.pairs_skipped++;
       continue;
     }
 
@@ -116,11 +124,17 @@ export async function runSync(
     try {
       playlistItems = await getPlaylistItems(pair.playlistId);
     } catch (err) {
-      if (err instanceof FatalError) throw err;
+      // A failed listing (YouTube 5xx, a transient 404) is about this one
+      // playlist: skip the pair and let the next run retry it. Quota and
+      // auth failures are FatalErrors with other reasons and still abort the
+      // run — youtube.ts classifies quota 403s before this point.
+      if (err instanceof FatalError && err.reason !== 'playlist_list_failed') throw err;
       logger.error('youtube_list_playlist_failed', {
         playlist_id: pair.playlistId,
+        phase: 'pass1',
         error: errMsg(err),
       });
+      counts.pairs_skipped++;
       continue;
     }
     // videoId → PlaylistItemRef lookup so we can grab the real playlistItemId
