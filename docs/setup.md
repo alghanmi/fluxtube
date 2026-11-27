@@ -22,7 +22,7 @@ That's it for read-only / development. The lockfile is committed; `pnpm install 
 ## Running tests
 
 ```sh
-# Sync Worker tests (vitest with @cloudflare/vitest-pool-workers)
+# Sync Worker tests (vitest with @cloudflare/vitest-plugin)
 pnpm --filter @fluxtube/sync test
 
 # Dashboard Worker tests (Hono routes, WebAuthn ceremonies, R2 backup shape)

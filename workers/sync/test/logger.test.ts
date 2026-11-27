@@ -23,7 +23,7 @@ describe('createLogger emits version on every line', () => {
 
   // The build-time `VERSION` identifier is replaced by wrangler / vitest with a
   // string literal. wrangler.toml `[define] VERSION = '"0.0.0-dev"'` is the
-  // source of truth for both `wrangler dev` and the vitest-pool-workers test
+  // source of truth for both `wrangler dev` and the vitest-plugin test
   // bundle; production deploys override it via `--define` in deploy-sync.yml.
   it('stamps version="0.0.0-dev" from wrangler.toml [define] into stdout JSON', () => {
     const logger = createLogger('info');
