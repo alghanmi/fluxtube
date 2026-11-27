@@ -60,8 +60,14 @@ function buildLokiSink(env: Env, runId: string): LogSink | undefined {
 
 /**
  * Construct an OtlpMetricsSink iff all three GRAFANA_OTLP_* env vars are
- * set. `service.instance.id` carries the run_id so an operator can pivot
- * from a Loki log line to its metric data points using the same UUID.
+ * set.
+ *
+ * `service.instance.id` is stable across runs (the Worker's name), so
+ * Mimir's OTLP translation gives every gauge one series per instance
+ * rather than a fresh single-sample series per run. That is what makes
+ * `quantile_over_time` / `sum_over_time` mean "across runs". The run id
+ * still ships as the `run_id` resource attribute (on `target_info`), so
+ * an operator can pivot from a Loki line to the run that emitted it.
  */
 function buildMetricsSink(env: Env, runId: string): MetricsSink | undefined {
   if (!env.GRAFANA_OTLP_URL || !env.GRAFANA_OTLP_USER || !env.GRAFANA_OTLP_TOKEN) {
@@ -75,9 +81,10 @@ function buildMetricsSink(env: Env, runId: string): MetricsSink | undefined {
       resourceAttributes: {
         'service.name': 'fluxtube',
         'service.namespace': 'production',
-        'service.instance.id': runId,
+        'service.instance.id': `fluxtube-${env.INSTANCE_ID ?? 'unknown'}-sync`,
         'service.version': VERSION,
         instance_id: env.INSTANCE_ID ?? 'unknown',
+        run_id: runId,
       },
     },
     warnToStderr,

@@ -37,7 +37,10 @@ export interface OtlpConfig {
   /**
    * Resource-level attributes attached to every sample.
    * Conventionally `{ 'service.name': 'fluxtube', 'service.namespace':
-   * 'production', 'service.instance.id': '<run_id>' }`.
+   * 'production', 'service.instance.id': '<stable worker name>',
+   * run_id: '<per-invocation uuid>' }`. Keep `service.instance.id` stable:
+   * it becomes the Prometheus `instance` label, so a per-run value would
+   * split every gauge into one single-sample series per run.
    */
   resourceAttributes: Record<string, string>;
 }
@@ -164,8 +167,12 @@ export function buildOtlpPayload(
 }
 
 /**
- * Push the 11 gauge samples that summarise one `runSync` invocation onto
- * the sink. All samples share the same timestamp so they line up on the
+ * Push the gauge samples that summarise one `runSync` invocation onto
+ * the sink: 11 fixed gauges, plus the backlog gauges when the summary
+ * carries them (one `fluxtube.playlist.items` / `fluxtube.tracked.rows`
+ * sample per playlist, one `fluxtube.unread.entries` per category, and
+ * the `fluxtube.pass2.pending_removals` / `fluxtube.pairs.skipped`
+ * scalars). All samples share the same timestamp so they line up on the
  * dashboard's time axis. `outcome` labels the `fluxtube.runs` gauge.
  */
 export function emitRunMetrics(
@@ -199,6 +206,22 @@ export function emitRunMetrics(
   push('fluxtube.quota.used', summary.quota_used);
   push('fluxtube.run.duration_seconds', summary.duration_ms / 1000);
   push('fluxtube.runs', 1, { outcome });
+
+  for (const [playlistId, n] of Object.entries(summary.playlist_items ?? {})) {
+    push('fluxtube.playlist.items', n, { playlist_id: playlistId });
+  }
+  for (const [playlistId, n] of Object.entries(summary.tracked_rows ?? {})) {
+    push('fluxtube.tracked.rows', n, { playlist_id: playlistId });
+  }
+  for (const [category, n] of Object.entries(summary.unread_entries ?? {})) {
+    push('fluxtube.unread.entries', n, { category });
+  }
+  if (summary.pass2_pending_removals !== undefined) {
+    push('fluxtube.pass2.pending_removals', summary.pass2_pending_removals);
+  }
+  if (summary.pairs_skipped !== undefined) {
+    push('fluxtube.pairs.skipped', summary.pairs_skipped);
+  }
 }
 
 /**
@@ -217,6 +240,13 @@ export interface RunMetricsInput {
   removal_errors: number;
   quota_used: number;
   duration_ms: number;
+  // Backlog gauges. Optional so a caller with only the run counters (for
+  // example a partial summary from an aborted run) can still emit.
+  playlist_items?: Record<string, number>;
+  tracked_rows?: Record<string, number>;
+  unread_entries?: Record<string, number>;
+  pass2_pending_removals?: number;
+  pairs_skipped?: number;
 }
 
 function toAttributes(attrs: Record<string, string> | undefined): OtlpAttribute[] {
