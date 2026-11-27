@@ -4,7 +4,7 @@ Four surfaces, in order of how much fidelity they give you:
 
 1. **Healthchecks.io** — primary dead-man's switch + typed per-reason failure alerts.
 2. **Grafana Cloud Loki** — every log line, queryable for ~14 days.
-3. **Grafana Cloud Mimir (via OTLP/HTTP)** — 11 gauge metrics per run, queryable with PromQL; dashboards live here.
+3. **Grafana Cloud Mimir (via OTLP/HTTP)** — gauge metrics per run (run counters plus backlog sizes), queryable with PromQL; dashboards live here.
 4. **`wrangler tail fluxtube-<instance_id>-sync`** — live stdout for the current invocation.
 
 Plus the `GET /audit` endpoint, which is a snapshot of state rather than a stream of events.
@@ -170,6 +170,18 @@ All gauges — Workers are stateless, so cumulative counters would need D1 round
 | `fluxtube_run_duration_seconds`               | `summary.duration_ms / 1000`           | Wall time                                                                              |
 | `fluxtube_runs`                               | `1` per run                            | Carries `outcome ∈ {success, fatal_invalid_grant, fatal_quota_exhausted, fatal_other}` |
 
+Backlog gauges: how big the queues are, rather than what the run did. Emitted on successful runs only (a fatal run has no summary).
+
+| PromQL name                       | Labels        | Source field                     | Notes                                                                                                                                                                                  |
+| --------------------------------- | ------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fluxtube_playlist_items`         | `playlist_id` | `summary.playlist_items`         | Items in each playlist the run listed, after this run's inserts. YouTube caps a playlist at 5,000 items; the **Playlist nearing limit** rule warns above 4,500.                        |
+| `fluxtube_tracked_rows`           | `playlist_id` | `summary.tracked_rows`           | D1 rows left for each playlist Pass 2 read, after this run's deletions. Roughly "videos added and not yet watched and removed".                                                        |
+| `fluxtube_unread_entries`         | `category`    | `summary.unread_entries`         | Unread entries listed in each mapped Miniflux category.                                                                                                                                |
+| `fluxtube_pass2_pending_removals` | —             | `summary.pass2_pending_removals` | Rows whose video has left the playlist but which are still in D1 after the run, because processing the removal failed. Zero when the user removed nothing, so it separates the two.    |
+| `fluxtube_pairs_skipped`          | —             | `summary.pairs_skipped`          | Mapping pairs (Pass 1) or tracked playlists (Pass 2) the run skipped: category not found, unread list failed, playlist list failed, D1 read failed. The run still counts as a success. |
+
+Cardinality: one `playlist_items` / `tracked_rows` series per playlist and one `unread_entries` series per mapped category, which stays small for any realistic configuration. A playlist that leaves the mapping keeps a `tracked_rows` series while D1 still holds rows for it.
+
 Dashboard-Worker-emitted (v1, Phase 8):
 
 | PromQL name                            | Notes                                                                                                                                          |
@@ -178,7 +190,11 @@ Dashboard-Worker-emitted (v1, Phase 8):
 | `fluxtube_backup_last_success_seconds` | Unix seconds of the last successful backup.                                                                                                    |
 | `fluxtube_backup_size_bytes`           | Size of the last successful backup payload.                                                                                                    |
 
-All metrics ship with resource attributes `service.name` (`fluxtube` for sync, `fluxtube-dashboard` for dashboard), `service.namespace=production`, `service.version=<VERSION>`, `service.instance.id=<run_id>` — plus `instance_id=<var.instance_id>` (Phase 8) so a single Grafana stack can filter by FluxTube instance via the dashboards' `instance_id` template variable. The Loki stream carries the same `instance_id` label.
+All metrics ship with resource attributes `service.name` (`fluxtube` for sync, `fluxtube-dashboard` for dashboard), `service.namespace=production`, `service.version=<VERSION>`, `service.instance.id` and `run_id`, plus `instance_id=<var.instance_id>` so a single Grafana stack can filter by FluxTube instance via the dashboards' `instance_id` template variable. The Loki stream carries the same `instance_id` label.
+
+`service.instance.id` is **stable**: the Worker's name, `fluxtube-<instance_id>-sync` or `fluxtube-<instance_id>-dashboard`. Mimir turns it into the Prometheus `instance` label, so each gauge is one series per instance (per label set) across runs, and `quantile_over_time` / `sum_over_time` / `count_over_time` aggregate across runs as written. The per-invocation UUID ships as the `run_id` resource attribute instead; like every non-`service.*` resource attribute it lands on `target_info`, not on the metric series. To find the metrics of one run, take the `run_id` from a Loki line and join on `target_info{run_id="<uuid>"}`, or narrow the time range to that run's timestamp.
+
+Through v1.2.4, `service.instance.id` was the run id, so every run produced its own single-sample series. Data from before the change still has that shape. Write rules and panels with an outer aggregation (`sum by (instance_id)` over `sum_over_time` / `count_over_time`, `max by (…)` over `max_over_time`) anyway: those are correct for both shapes and for a deploy that changes the `instance` label. Quantiles are the exception: `quantile_over_time` needs many samples in one series, which only the stable shape has. Over per-run series it returns each run's own value, so a quantile over a window that still holds pre-change data reads as a maximum until the window has passed.
 
 ### PromQL recipes
 
@@ -188,29 +204,39 @@ sum(sum_over_time(fluxtube_runs{outcome="success"}[24h]))
 / sum(sum_over_time(fluxtube_runs[24h]))
 
 # Items added per hour, last 7d
-sum_over_time(fluxtube_items_added[1h])
+sum by (instance_id) (sum_over_time(fluxtube_items_added[1h]))
 
 # Daily quota burn (units, projected over 24h)
-sum_over_time(fluxtube_quota_used[24h])
+sum by (instance_id) (sum_over_time(fluxtube_quota_used[24h]))
 
-# p99 run duration over the last 6h
-quantile_over_time(0.99, fluxtube_run_duration_seconds[6h])
+# p99 run duration across the runs of the last 6h
+max by (instance_id) (quantile_over_time(0.99, fluxtube_run_duration_seconds[6h]))
 
-# Pass 2 not draining: D1 rows missing from playlist, with no mark-reads in the same window
-# (combine with a Loki query — Grafana can render side-by-side)
-sum_over_time(fluxtube_items_marked_read[2h]) == 0
+# Removals the user made that Pass 2 has not finished processing
+max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals[2h]))
 ```
 
 ### Dashboard
 
-A starter dashboard ships in this repo: `docs/grafana/dashboards/fluxtube-overview.json`. Four panels:
+A starter dashboard ships in this repo: `docs/grafana/dashboards/fluxtube-overview.json`. Every query filters on the `$instance_id` template variable (omitted below) and aggregates across series, so it reads the same whether the stored series are per run or per instance.
 
-| Panel                  | Query                                                               |
-| ---------------------- | ------------------------------------------------------------------- |
-| Run outcomes (stacked) | `sum by (outcome) (sum_over_time(fluxtube_runs[$__interval]))`      |
-| Run duration (p95)     | `quantile_over_time(0.95, fluxtube_run_duration_seconds[$__range])` |
-| Items added            | `sum_over_time(fluxtube_items_added[$__interval])`                  |
-| Items marked read      | `sum_over_time(fluxtube_items_marked_read[$__interval])`            |
+| Panel                              | Query                                                                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Run outcomes (stacked)             | `sum by (outcome) (sum_over_time(fluxtube_runs[$__interval]))`                                                                          |
+| Run duration (p95)                 | `max by (instance_id) (quantile_over_time(0.95, fluxtube_run_duration_seconds[$__range]))`                                              |
+| Items added                        | `sum(sum_over_time(fluxtube_items_added[$__interval]))`                                                                                 |
+| Items marked read                  | `sum(sum_over_time(fluxtube_items_marked_read[$__interval]))`                                                                           |
+| Quota per day vs limit             | `sum by (instance_id) (sum_over_time(fluxtube_quota_used[1d]))`, lines at 8,000 and 10,000                                              |
+| Runs per day                       | `sum by (instance_id) (count_over_time(fluxtube_runs[1d]))`, reference line at 48 (the default `*/30` schedule)                         |
+| Playlist size                      | `max by (instance_id, playlist_id) (max_over_time(fluxtube_playlist_items[$__interval]))`, lines at 4,500 and 5,000                     |
+| Unread backlog                     | `max by (instance_id, category) (max_over_time(fluxtube_unread_entries[$__interval]))`, plus the `fluxtube_items_skipped_tracked` proxy |
+| Tracked rows                       | `max by (instance_id, playlist_id) (max_over_time(fluxtube_tracked_rows[$__interval]))`                                                 |
+| Pending removals and skipped pairs | `fluxtube_pass2_pending_removals` (max) and `fluxtube_pairs_skipped` (sum), per instance                                                |
+| Log volume per day (Loki)          | `sum(bytes_over_time({app="fluxtube", instance_id=~"$instance_id"}[1d]))`                                                               |
+
+The gauge-level panels set a 30-minute minimum interval, one cron period, so each step holds at least one run.
+
+The dashboard has two datasource template variables. `DS_PROMETHEUS` is written as `${DS_PROMETHEUS}` in the JSON and `sync-grafana` replaces it with the discovered Prometheus datasource UID at push time. `DS_LOKI` ("Logs datasource", type `loki`) is **not** substituted: the Log volume panel's datasource stays `${DS_LOKI}`, and Grafana resolves it when the dashboard loads, defaulting to the first Loki datasource in the stack. Pick another one from the variable's drop-down if you have several. Without a Loki datasource only that panel is empty.
 
 Installation is by `scripts/sync-grafana.ts` — see the **Grafana sync** section below. You don't import dashboards via the UI; you edit JSON in this repo and merge.
 
@@ -220,13 +246,13 @@ A failed OTLP push logs `otlp_push_failed` at warn level (via `console.warn` dir
 
 ### Cost
 
-Free tier: 10k active metrics / month, 14-day retention. FluxTube emits 11 metrics with a tiny label cardinality (`outcome` × 4 values + per-`run_id` resource attributes). Well within budget.
+Free tier: 10k active metrics / month, 14-day retention. FluxTube emits 16 metrics with a tiny label cardinality (`outcome` × 4 values, one series per playlist or category for the backlog gauges, one `instance` per Worker). The per-run `run_id` lives on `target_info` only. Well within budget.
 
 ### Deployment correlation
 
 Every `deploy-sync.yml` run pushes one OTLP signal to Grafana Cloud so you can ask "did that error spike start after the last deploy?" without leaving the dashboard:
 
-**OTLP metric** — `fluxtube.deploys` (gauge value 1, labeled `outcome ∈ {success, failure}`, `sha`, `actor`) and `fluxtube.deploy.duration_seconds`. Same OTLP endpoint as the Worker run metrics; queryable in PromQL as `fluxtube_deploys` / `fluxtube_deploy_duration_seconds`. Resource attribute `service.instance.id=gh-run-<id>` is distinct from the Worker's `service.instance.id=<run-uuid>`, so queries can scope to either.
+**OTLP metric** — `fluxtube.deploys` (gauge value 1, labeled `outcome ∈ {success, failure}`, `sha`, `actor`) and `fluxtube.deploy.duration_seconds`. Same OTLP endpoint as the Worker run metrics; queryable in PromQL as `fluxtube_deploys` / `fluxtube_deploy_duration_seconds`. Resource attribute `service.instance.id=gh-run-<id>` is distinct from the Workers' `service.instance.id=fluxtube-<instance_id>-<worker>`, so queries can scope to either.
 
 The step is `if: always()` so failed deploys also register, and it's fire-and-forget — a Grafana outage logs `::warning::` and the deploy job keeps going. Reuses the existing `GRAFANA_OTLP_URL/USER/TOKEN`; no extra credentials, no service accounts.
 
@@ -266,17 +292,23 @@ When in doubt: "go/no-go right now" → Healthchecks. "Has X been weird over tim
 
 ### Grafana rules — starter alerts
 
-One file per rule under `docs/grafana/alerts/`. Each rule has `for: 15m` debounce and tags `app=fluxtube, severity=warning`, except **Backup missing** (`for: 30m`, `severity=critical`). Notification policy → your default email/integration.
+One file per rule under `docs/grafana/alerts/`. Rules carry the tags `app=fluxtube, severity=warning` and a `for:` debounce of 15 minutes unless the table says otherwise; **Backup missing** is `for: 30m`, `severity=critical`. Rules group `by (instance_id)` so they raise one alert instance per FluxTube instance; the exceptions (no data at all) are noted per rule. Notification policy → your default email/integration.
 
-| Alert                        | PromQL                                                                                                                          | When it triggers                                                                                                                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Pass 2 not draining**      | `sum_over_time(fluxtube_items_marked_read[3h]) == 0 AND sum_over_time(fluxtube_runs{outcome="success"}[3h]) > 3`                | 3+ successful runs in 3h but zero mark-reads — backlog clearing has stopped. Audit endpoint is the next debugging step.                                                                                        |
-| **Sustained Pass 1 errors**  | `sum_over_time(fluxtube_errors_entry[1h]) > 3`                                                                                  | More than 3 per-entry failures in 1h. Usually transient (YouTube rate limiting, weird entry shapes) — sustained means investigate.                                                                             |
-| **Sustained Pass 2 errors**  | `sum_over_time(fluxtube_errors_removal[1h]) > 2`                                                                                | More than 2 per-row removal failures in 1h. The mark-read-then-delete order means retries should self-heal; sustained means they aren't.                                                                       |
-| **Quota burn rate too high** | `sum_over_time(fluxtube_quota_used[24h]) > 8000`                                                                                | Cumulative daily quota approaching the 10k cap. Softer trend warning to the per-run `quota_exhausted` Healthchecks alert.                                                                                      |
-| **Run duration regression**  | `quantile_over_time(0.95, fluxtube_run_duration_seconds[6h]) > 25`                                                              | p95 wall time within 5s of the 30s Worker cap. Upstream slowness or backlog explosion.                                                                                                                         |
-| **Worker CPU time exceeded** | `sum by (instance_id) (rate(workers_cpu_time_exceeded_total[15m])) > 0`                                                         | Cloudflare is killing invocations of the sync or dashboard Worker for running out of CPU time. Needs Cloudflare's Workers metrics in the stack; with no such series the rule stays silent (`noDataState: OK`). |
-| **Backup missing**           | `absent_over_time(fluxtube_backup_runs_total{outcome="success"}[7d])`, per instance against `fluxtube_runs` (see the rule file) | No successful backup in 7 days for an instance that is still syncing, or no successful backup and no sync runs anywhere. An absence rule: an empty result means healthy, so `noDataState` is `OK`.             |
+| Alert                        | PromQL                                                                                                                          | When it triggers                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pass 2 removals pending**  | `max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals[2h])) > 0`, `for: 1h`                                      | The user removed videos and Pass 2 has not finished processing them (mark read, then delete the D1 row) for over an hour. Zero mark-reads alone is not a failure: the user may simply have removed nothing. Check Loki for `removal_processing_failed`.                                                                                     |
+| **Sustained Pass 1 errors**  | `sum_over_time(fluxtube_errors_entry[1h]) > 3`                                                                                  | More than 3 per-entry failures in 1h. Usually transient (YouTube rate limiting, weird entry shapes) — sustained means investigate.                                                                                                                                                                                                          |
+| **Sustained Pass 2 errors**  | `sum_over_time(fluxtube_errors_removal[1h]) > 2`                                                                                | More than 2 per-row removal failures in 1h. The mark-read-then-delete order means retries should self-heal; sustained means they aren't.                                                                                                                                                                                                    |
+| **Runs skipping pairs**      | `sum by (instance_id) (sum_over_time(fluxtube_pairs_skipped[2h])) > 0`, `for: 30m`                                              | Runs are skipping a mapping pair (category not found, unread list or playlist list failed) or a tracked playlist in Pass 2, while still reporting success. A renamed category, a deleted playlist, or D1 rows left for a playlist that no longer exists repeat every run until fixed.                                                       |
+| **Quota burn rate too high** | `sum_over_time(fluxtube_quota_used[24h]) > 8000`                                                                                | Cumulative daily quota approaching the 10k cap. Softer trend warning to the per-run `quota_exhausted` Healthchecks alert.                                                                                                                                                                                                                   |
+| **Playlist nearing limit**   | `max by (instance_id, playlist_id) (max_over_time(fluxtube_playlist_items[1h])) > 4500`, `for: 1h`                              | A mapped playlist holds more than 4,500 items. YouTube refuses inserts past 5,000, so new entries for that playlist stop reaching it. One alert instance per playlist.                                                                                                                                                                      |
+| **Run duration regression**  | `max by (instance_id) (quantile_over_time(0.95, fluxtube_run_duration_seconds[6h])) > 300`                                      | p95 wall time across the window's runs above 5 minutes. A Cron Trigger may run for 15 minutes of wall time; CPU time is a separate limit (Free 10 ms, Paid 30 s default) that I/O wait does not count against. Pass 1's wall time grows with the unread backlog, so check `fluxtube_unread_entries` first.                                  |
+| **Missed runs**              | `sum by (instance_id) (count_over_time(fluxtube_runs[6h])) < 10`, `for: 30m`, `noDataState: Alerting`                           | Fewer than 10 runs reported in 6 h (the default `*/30` schedule produces 12). A run killed mid-invocation (CPU limit), a Cron Trigger that did not fire and a failed metrics push all leave no `fluxtube_runs` point. Scale the threshold if your `cron_schedule` differs. An instance that reports nothing at all is NoData, which alerts. |
+| **Backup missing**           | `absent_over_time(fluxtube_backup_runs_total{outcome="success"}[7d])`, per instance against `fluxtube_runs` (see the rule file) | No successful backup in 7 days for an instance that is still syncing, or no successful backup and no sync runs anywhere. An absence rule: an empty result means healthy, so `noDataState` is `OK`.                                                                                                                                          |
+
+#### CPU-limit kills
+
+Cloudflare does not push Workers metrics into a Grafana stack, so an invocation killed for exceeding its CPU limit is only directly visible in Cloudflare's Workers analytics: the dashboard (Workers → the Worker → Metrics) or the GraphQL Analytics API (`workersInvocationsAdaptive`, `status = exceededCpu`). In Grafana it shows up indirectly: the killed run never reports its `fluxtube_runs` point, which is what the **Missed runs** rule counts.
 
 ### Importing the rules
 
@@ -313,6 +345,16 @@ It needs `GRAFANA_API_URL` and `GRAFANA_API_TOKEN` in the environment, so it run
 - Notification policies (the routing tree that maps labels → contact points) — also org-wide.
 - Folders — operator creates the `fluxtube` folder once (see **Setup**); script doesn't touch folder lifecycle.
 - Datasources — already configured in Grafana Cloud; the script reads their UIDs but doesn't write them.
+- **Deleting alert rules.** The script only creates and updates. When a rule file is removed from `docs/grafana/alerts/`, its rule stays in Grafana, still evaluating, until you delete it. See **Retired rules** below.
+
+### Retired rules
+
+Delete these from Grafana once the release that removed them is deployed (Alerting → Alert rules → the rule → Delete, or `DELETE /api/v1/provisioning/alert-rules/<uid>` with the same token `sync-grafana` uses):
+
+| uid                           | Replaced by                       | Why                                                                                                            |
+| ----------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `fluxtube-pass2-not-draining` | `fluxtube-pass2-pending-removals` | Fired whenever the user removed nothing for 3 h, which is not a failure.                                       |
+| `fluxtube-worker-cpu-timeout` | `fluxtube-missed-runs`            | Queried a Workers CPU metric that Cloudflare does not push into a Grafana stack, so it was permanently silent. |
 
 ### Setup (one-time)
 

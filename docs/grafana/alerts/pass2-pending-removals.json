@@ -1,0 +1,48 @@
+{
+  "uid": "fluxtube-pass2-pending-removals",
+  "title": "FluxTube — Pass 2 removals pending",
+  "condition": "B",
+  "data": [
+    {
+      "refId": "A",
+      "datasourceUid": "${DS_PROMETHEUS}",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 7200,
+        "to": 0
+      },
+      "model": {
+        "refId": "A",
+        "expr": "max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals[2h]))",
+        "instant": true
+      }
+    },
+    {
+      "refId": "B",
+      "datasourceUid": "-100",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "model": {
+        "refId": "B",
+        "type": "math",
+        "expression": "$A > 0"
+      }
+    }
+  ],
+  "noDataState": "OK",
+  "execErrState": "Error",
+  "for": "1h",
+  "annotations": {
+    "summary": "Videos removed from a playlist are still tracked in D1 after Pass 2 ran.",
+    "description": "`fluxtube_pass2_pending_removals` has stayed above zero: the user removed videos from a playlist, Pass 2 saw it, and processing the removal (mark the Miniflux entry read, then delete the D1 row) kept failing. The gauge is zero when the user removed nothing, so a quiet week does not fire this rule. Each run retries, so a transient failure clears itself; one that lasts more than an hour does not. First check Loki for the failing step: `{app=\"fluxtube\"} |= \"removal_processing_failed\"`. Usual causes: Miniflux returning 5xx on mark-read, or a D1 error. `GET /audit` lists the rows under `tracked_but_missing_from_playlist`."
+  },
+  "labels": {
+    "app": "fluxtube",
+    "severity": "warning",
+    "instance_id": "{{ $labels.instance_id }}"
+  },
+  "isPaused": false
+}
