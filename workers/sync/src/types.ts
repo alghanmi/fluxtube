@@ -12,6 +12,10 @@ export interface Env {
   // too so the primary dashboard stays correlated.
   HEARTBEAT_URL_AUTH?: string;
   HEARTBEAT_URL_QUOTA?: string;
+  // Optional: scheduled runs include Pass 2 (removal detection) only on
+  // every Nth cron slot. Unset, empty or invalid = 1 (every run). Manual
+  // POST /sync always runs Pass 2. See src/schedule.ts.
+  PASS2_EVERY_N_RUNS?: string;
 
   MINIFLUX_API_TOKEN: string;
   YOUTUBE_CLIENT_ID: string;

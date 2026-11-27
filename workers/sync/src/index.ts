@@ -5,6 +5,7 @@ import { emitRunMetrics, OtlpMetricsSink } from './metricsink';
 import { MinifluxClient } from './miniflux';
 import { authorized, handleFetch } from './router';
 import { loadRuntimeConfig, type NormalizedRuntimeConfig } from './runtime_config';
+import { decidePass2, parseEveryN } from './schedule';
 import { QueueState } from './state';
 import { runSync, type SyncDeps } from './sync';
 import { FatalError } from './types';
@@ -102,11 +103,7 @@ function fatalOutcome(
 }
 
 export default {
-  async scheduled(
-    _controller: ScheduledController,
-    env: Env,
-    ctx: ExecutionContext,
-  ): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const runId = crypto.randomUUID();
     const sink = buildLokiSink(env, runId);
     const metrics = buildMetricsSink(env, runId);
@@ -147,8 +144,24 @@ export default {
       ctx.waitUntil(ping(env.HEARTBEAT_URL, 'start', logger));
     }
 
+    // Held outside the try so the fatal path can still read how much quota
+    // the failed run spent (YouTubeClient.quotaUsed).
+    let deps: SyncDeps | undefined;
     try {
-      const summary = await runSync(runtime.mappings, buildDeps(runtime, env, logger));
+      deps = buildDeps(runtime, env, logger);
+      const pass2 = decidePass2(
+        controller.scheduledTime,
+        controller.cron,
+        parseEveryN(env.PASS2_EVERY_N_RUNS),
+      );
+      if (pass2.reason === 'unsupported_cron') {
+        logger.warn('pass2_every_n_unsupported_cron', {
+          cron: controller.cron,
+          every_n: pass2.everyN,
+          hint: 'PASS2_EVERY_N_RUNS needs a "*/M * * * *" schedule; running Pass 2 every run.',
+        });
+      }
+      const summary = await runSync(runtime.mappings, deps, { runPass2: pass2.run });
 
       if (metrics) {
         emitRunMetrics(metrics, summary, 'success', startedAt, commonAttributes);
@@ -187,7 +200,8 @@ export default {
       }
       // Emit the fluxtube.runs metric with the failure outcome so the
       // success-rate panel reflects the run. We don't emit the per-summary
-      // gauges — runSync didn't return a summary.
+      // gauges — runSync didn't return a summary — but the quota the run
+      // spent before failing is real spend, so it is pushed too.
       if (metrics) {
         metrics.push({
           name: 'fluxtube.runs',
@@ -195,6 +209,14 @@ export default {
           ts: startedAt,
           attributes: { ...commonAttributes, outcome: fatalOutcome(err) },
         });
+        if (deps) {
+          metrics.push({
+            name: 'fluxtube.quota.used',
+            value: deps.youtube.quotaUsed,
+            ts: startedAt,
+            attributes: { ...commonAttributes },
+          });
+        }
         metrics.flush(ctx);
       }
       logger.flush(ctx);
