@@ -8,6 +8,9 @@ const PLAYLIST_ITEMS_URL = 'https://www.googleapis.com/youtube/v3/playlistItems'
 const COST_LIST = 1;
 const COST_INSERT = 50;
 
+/** Wait before the single retry of a `playlistItems.list` page that got a 5xx. */
+export const LIST_RETRY_BACKOFF_MS = 500;
+
 /** Abort the run if a single invocation has spent more than this much. */
 export const QUOTA_ABORT_THRESHOLD = 8000;
 
@@ -136,7 +139,8 @@ export class YouTubeClient {
 
   /**
    * List every video ID currently in a playlist. Pages through the API
-   * (50 per page) until exhausted. Costs 1 unit per page.
+   * (50 per page) until exhausted. Costs 1 unit per page, plus 1 for each
+   * page retried after a 5xx.
    */
   async listPlaylistItems(playlistId: string): Promise<PlaylistItemRef[]> {
     const out: PlaylistItemRef[] = [];
@@ -150,10 +154,18 @@ export class YouTubeClient {
       });
       if (pageToken !== undefined) params.set('pageToken', pageToken);
 
+      const url = `${PLAYLIST_ITEMS_URL}?${params.toString()}`;
       this.chargeQuota(COST_LIST);
-      const res = await this.authedFetch(`${PLAYLIST_ITEMS_URL}?${params.toString()}`, {
-        method: 'GET',
-      });
+      let res = await this.authedFetch(url, { method: 'GET' });
+      if (res.status >= 500) {
+        // YouTube's 5xx (`backendError`) is usually gone on the next
+        // request. One retry per page, after a short wait; the retry is a
+        // real request and costs a unit like any other.
+        await res.body?.cancel();
+        await new Promise((resolve) => setTimeout(resolve, LIST_RETRY_BACKOFF_MS));
+        this.chargeQuota(COST_LIST);
+        res = await this.authedFetch(url, { method: 'GET' });
+      }
 
       if (!res.ok) {
         const failure = await readApiError(res);

@@ -385,6 +385,65 @@ describe('runSync — Pass 1: add new videos', () => {
   });
 });
 
+describe('runSync — pass1 playlist list failures', () => {
+  it('pass1: a failed playlist listing skips that pair and the run still succeeds', async () => {
+    const mapping: CategoryPlaylistMapping[] = [
+      { category: 'A', playlistId: 'PLbroken' },
+      { category: 'B', playlistId: 'PLb' },
+    ];
+    const { client: miniflux, marked } = fakeMiniflux({
+      categories: [
+        { id: 1, title: 'A' },
+        { id: 2, title: 'B' },
+      ],
+      unreadByCategory: {
+        1: [{ id: 100, url: 'https://youtu.be/aaaaaaaaaaa', title: 'A', status: 'unread' }],
+        2: [{ id: 200, url: 'https://youtu.be/bbbbbbbbbbb', title: 'B', status: 'unread' }],
+      },
+    });
+    const { client: youtube, inserted } = fakeYouTube({
+      initialItems: { PLb: [] },
+      listFatalByPlaylist: new Map([
+        ['PLbroken', new FatalError('playlist_list_failed', 'simulated 500 backendError')],
+      ]),
+    });
+
+    const state = new QueueState(db);
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(inserted).toEqual([{ playlistId: 'PLb', videoId: 'bbbbbbbbbbb' }]);
+    expect(summary.pairs_skipped).toBe(1);
+    expect(summary.added).toBe(1);
+    // Nothing about the skipped pair's entry was decided.
+    expect(marked).toEqual([]);
+    expect(await state.exists(100, 'PLbroken')).toBe(false);
+  });
+
+  it('pass1: quota and auth failures on a listing still abort the run', async () => {
+    for (const reason of ['quota_exhausted', 'invalid_grant']) {
+      const mapping: CategoryPlaylistMapping[] = [
+        { category: 'A', playlistId: 'PLa' },
+        { category: 'B', playlistId: 'PLb' },
+      ];
+      const { client: miniflux } = fakeMiniflux({
+        categories: [
+          { id: 1, title: 'A' },
+          { id: 2, title: 'B' },
+        ],
+        unreadByCategory: { 1: [], 2: [] },
+      });
+      const { client: youtube } = fakeYouTube({
+        initialItems: { PLb: [] },
+        listFatalByPlaylist: new Map([['PLa', new FatalError(reason, 'simulated')]]),
+      });
+      const state = new QueueState(db);
+      await expect(runSync(mapping, { miniflux, youtube, state, logger })).rejects.toMatchObject({
+        reason,
+      });
+    }
+  });
+});
+
 describe('runSync — Pass 2: detect removals', () => {
   it('marks entry read and deletes D1 row when video is no longer in playlist', async () => {
     const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
