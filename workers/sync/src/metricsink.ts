@@ -37,7 +37,10 @@ export interface OtlpConfig {
   /**
    * Resource-level attributes attached to every sample.
    * Conventionally `{ 'service.name': 'fluxtube', 'service.namespace':
-   * 'production', 'service.instance.id': '<run_id>' }`.
+   * 'production', 'service.instance.id': '<stable worker name>',
+   * run_id: '<per-invocation uuid>' }`. Keep `service.instance.id` stable:
+   * it becomes the Prometheus `instance` label, so a per-run value would
+   * split every gauge into one single-sample series per run.
    */
   resourceAttributes: Record<string, string>;
 }

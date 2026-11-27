@@ -73,10 +73,12 @@ const later = <T>(value: T): Promise<T> =>
 interface Pushed {
   lokiEvents: string[];
   otlpMetricNames: string[];
+  /** One map per OTLP push: resource attribute key → string value. */
+  otlpResources: Array<Record<string, string>>;
 }
 
 function stubNetwork(opts: { minifluxFails?: boolean } = {}): Pushed {
-  const pushed: Pushed = { lokiEvents: [], otlpMetricNames: [] };
+  const pushed: Pushed = { lokiEvents: [], otlpMetricNames: [], otlpResources: [] };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -94,9 +96,15 @@ function stubNetwork(opts: { minifluxFails?: boolean } = {}): Pushed {
       }
       if (url.origin === new URL(OTLP).origin) {
         const body = JSON.parse(String(init?.body)) as {
-          resourceMetrics: Array<{ scopeMetrics: Array<{ metrics: Array<{ name: string }> }> }>;
+          resourceMetrics: Array<{
+            resource: { attributes: Array<{ key: string; value: { stringValue: string } }> };
+            scopeMetrics: Array<{ metrics: Array<{ name: string }> }>;
+          }>;
         };
         for (const rm of body.resourceMetrics) {
+          pushed.otlpResources.push(
+            Object.fromEntries(rm.resource.attributes.map((a) => [a.key, a.value.stringValue])),
+          );
           for (const sm of rm.scopeMetrics) {
             for (const m of sm.metrics) pushed.otlpMetricNames.push(m.name);
           }
@@ -176,5 +184,31 @@ describe('POST /sync (background) ships its logs and metrics', () => {
 
     expect(pushed.lokiEvents).toContain('manual_sync_failed');
     expect(pushed.otlpMetricNames.filter((n) => n === 'fluxtube.runs')).toHaveLength(1);
+  });
+});
+
+describe('OTLP series identity', () => {
+  it('keeps service.instance.id stable across runs and ships the run id as run_id', async () => {
+    const pushed = stubNetwork();
+    for (let i = 0; i < 2; i++) {
+      const ctx = collectingCtx();
+      const res = await worker.fetch(
+        new Request('https://sync.test/sync', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${TOKEN}` },
+        }),
+        envManaged(),
+        ctx,
+      );
+      expect(res.status).toBe(202);
+      await ctx.drain();
+    }
+
+    const runResources = pushed.otlpResources.filter((r) => r['run_id'] !== undefined);
+    expect(runResources.length).toBeGreaterThanOrEqual(2);
+    const instanceIds = new Set(runResources.map((r) => r['service.instance.id']));
+    expect([...instanceIds]).toEqual(['fluxtube-test-sync']);
+    const runIds = new Set(runResources.map((r) => r['run_id']));
+    expect(runIds.size).toBe(2);
   });
 });
