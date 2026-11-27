@@ -49,6 +49,7 @@ function makeDeps(
 
   const state = {
     exists: vi.fn(async () => false),
+    entryIdsForPlaylist: vi.fn(async () => new Set<number>()),
     insert: vi.fn(),
     delete: vi.fn(),
     rowsForPlaylist: vi.fn(async () => []),

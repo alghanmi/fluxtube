@@ -385,6 +385,80 @@ describe('runSync — Pass 1: add new videos', () => {
   });
 });
 
+/** Wrap the test D1 binding so every prepared statement's SQL is recorded. */
+function countingDb(): { db: D1Database; queries: string[] } {
+  const queries: string[] = [];
+  const wrapped = {
+    prepare: (sql: string) => {
+      queries.push(sql);
+      return db.prepare(sql);
+    },
+  } as unknown as D1Database;
+  return { db: wrapped, queries };
+}
+
+describe('runSync — Pass 1 tracked-entry lookups', () => {
+  async function runWithTracked(n: number): Promise<string[]> {
+    await db.prepare('DELETE FROM queue').run();
+    const mapping: CategoryPlaylistMapping[] = [
+      { category: 'A', playlistId: 'PLa' },
+      { category: 'B', playlistId: 'PLb' },
+    ];
+    const entriesA: MinifluxEntry[] = [];
+    const itemsA: PlaylistItemRef[] = [];
+    const seed = new QueueState(db);
+    for (let i = 0; i < n; i++) {
+      const videoId = `v${String(i).padStart(10, '0')}`;
+      entriesA.push({
+        id: 1000 + i,
+        url: `https://youtu.be/${videoId}`,
+        title: 'T',
+        status: 'unread',
+      });
+      itemsA.push({ playlistItemId: `PI_${i}`, videoId });
+      await seed.insert({
+        minifluxEntryId: 1000 + i,
+        youtubeVideoId: videoId,
+        youtubePlaylistId: 'PLa',
+        playlistItemId: `PI_${i}`,
+        addedAt: 1,
+      });
+    }
+    const { client: miniflux } = fakeMiniflux({
+      categories: [
+        { id: 1, title: 'A' },
+        { id: 2, title: 'B' },
+      ],
+      unreadByCategory: { 1: entriesA, 2: [] },
+    });
+    const { client: youtube, inserted } = fakeYouTube({ initialItems: { PLa: itemsA, PLb: [] } });
+    const { db: counted, queries } = countingDb();
+    const summary = await runSync(mapping, {
+      miniflux,
+      youtube,
+      state: new QueueState(counted),
+      logger,
+    });
+    expect(inserted).toEqual([]);
+    expect(summary.skipped_tracked).toBe(n);
+    return queries;
+  }
+
+  it('makes one tracked-entry query per pair, however many unread entries are tracked', async () => {
+    const few = await runWithTracked(3);
+    const many = await runWithTracked(30);
+
+    const lookups = many.filter((q) => q.includes('SELECT miniflux_entry_id FROM queue'));
+    expect(lookups).toHaveLength(2);
+    // No per-entry exists() lookups.
+    expect(many.some((q) => q.includes('miniflux_entry_id = ? AND youtube_playlist_id = ?'))).toBe(
+      false,
+    );
+    // Total D1 statements do not grow with the backlog.
+    expect(many).toHaveLength(few.length);
+  });
+});
+
 describe('runSync — pass1 playlist list failures', () => {
   it('pass1: a failed playlist listing skips that pair and the run still succeeds', async () => {
     const mapping: CategoryPlaylistMapping[] = [
