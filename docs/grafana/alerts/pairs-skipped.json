@@ -1,0 +1,48 @@
+{
+  "uid": "fluxtube-pairs-skipped",
+  "title": "FluxTube — runs skipping mapping pairs",
+  "condition": "B",
+  "data": [
+    {
+      "refId": "A",
+      "datasourceUid": "${DS_PROMETHEUS}",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 7200,
+        "to": 0
+      },
+      "model": {
+        "refId": "A",
+        "expr": "sum by (instance_id) (sum_over_time(fluxtube_pairs_skipped[2h]))",
+        "instant": true
+      }
+    },
+    {
+      "refId": "B",
+      "datasourceUid": "-100",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "model": {
+        "refId": "B",
+        "type": "math",
+        "expression": "$A > 0"
+      }
+    }
+  ],
+  "noDataState": "OK",
+  "execErrState": "Error",
+  "for": "30m",
+  "annotations": {
+    "summary": "Sync runs are skipping mapping pairs or tracked playlists.",
+    "description": "A run skips a (category, playlist) pair in Pass 1 when the Miniflux category does not exist or its unread list fails, or when the playlist cannot be listed, and skips a tracked playlist in Pass 2 when it cannot be listed or its D1 rows cannot be read. The run still reports success, so this is the only signal that part of the mapping is not syncing. Find the cause in Loki: `{app=\"fluxtube\"} |~ \"miniflux_category_not_found|miniflux_list_unread_failed|youtube_list_playlist_failed|pass2_playlist_missing|state_rows_for_playlist_failed\"`. A renamed category or a deleted playlist repeats on every run until the mapping is fixed; `pass2_playlist_missing` means D1 still holds rows for a playlist that no longer exists (see `d1_orphan_playlist_ids` in `GET /audit`)."
+  },
+  "labels": {
+    "app": "fluxtube",
+    "severity": "warning",
+    "instance_id": "{{ $labels.instance_id }}"
+  },
+  "isPaused": false
+}
