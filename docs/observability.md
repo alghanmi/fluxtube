@@ -5,7 +5,7 @@ Four surfaces, in order of how much fidelity they give you:
 1. **Healthchecks.io** — primary dead-man's switch + typed per-reason failure alerts.
 2. **Grafana Cloud Loki** — every log line, queryable for ~14 days.
 3. **Grafana Cloud Mimir (via OTLP/HTTP)** — gauge metrics per run (run counters plus backlog sizes), queryable with PromQL; dashboards live here.
-4. **`wrangler tail fluxtube-<instance_id>-sync`** — live stdout for the current invocation.
+4. **`wrangler tail fluxtube-<instance_id>-sync`** (or `-dashboard`) — live stdout for the current invocation.
 
 Plus the `GET /audit` endpoint, which is a snapshot of state rather than a stream of events.
 
@@ -33,7 +33,7 @@ The main `HEARTBEAT_URL/fail` ping fires alongside the typed one, so dashboards 
 
 ## Grafana Cloud Loki
 
-Optional. Enable by setting all three of:
+Optional, on both Workers. Enable by setting all three of, on each Worker that should ship:
 
 | Var                  | Routing                   | Description                                |
 | -------------------- | ------------------------- | ------------------------------------------ |
@@ -42,6 +42,8 @@ Optional. Enable by setting all three of:
 | `GRAFANA_LOKI_TOKEN` | Worker secret             | API key with `logs:write` scope            |
 
 Missing any of the three → the sink is not constructed and the Worker stays on stdout-only logging.
+
+The sync Worker ships one stream per run. The dashboard Worker ships one stream per request (and one per nightly backup run), flushed with `ctx.waitUntil` after the response, so Loki never delays a page.
 
 ### Setup
 
@@ -52,13 +54,38 @@ Missing any of the three → the sink is not constructed and the Worker stays on
 
 ### Labels
 
-Each run produces a single Loki stream with three labels:
+| Label         | Value                  | Used for                                                                                                                                    |
+| ------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app`         | `fluxtube`             | Filtering across all FluxTube logs                                                                                                          |
+| `service`     | `sync` or `dashboard`  | Which Worker wrote the line                                                                                                                 |
+| `env`         | `production`           | Future-proofing for a dev environment                                                                                                       |
+| `instance_id` | `var.instance_id`      | Filtering by FluxTube instance                                                                                                              |
+| `version`     | the Worker's `VERSION` | Which release wrote the line                                                                                                                |
+| `run_id`      | a per-invocation UUID  | Sync only: grouping all lines from one run. The dashboard has no per-request label (one or two lines per request do not need a stream each) |
 
-| Label    | Value                 | Used for                              |
-| -------- | --------------------- | ------------------------------------- |
-| `app`    | `fluxtube`            | Filtering across all FluxTube logs    |
-| `env`    | `production`          | Future-proofing for a dev environment |
-| `run_id` | a per-invocation UUID | Grouping all log lines from one run   |
+Before the `service` label existed only the sync Worker shipped logs, so `{app="fluxtube"}` without `service` still matches that older data.
+
+### Dashboard Worker events
+
+An audit trail of admin actions. Lines carry a fixed `reason` code on failure, never a credential, a WebAuthn challenge, a token, a recovery code, ciphertext, the Miniflux URL or an upstream library message (WebAuthn errors quote the challenge).
+
+| Event                                               | Level        | Fields                                                                                                                         |
+| --------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `auth.passkey.register.ok`                          | warn         | `credential_backed_up`                                                                                                         |
+| `auth.passkey.register.fail`                        | warn         | `reason` (`claim_not_authorized`, `instance_already_claimed`, `registration_verification_failed`, `challenge_already_used`, …) |
+| `auth.passkey.authenticate.ok`                      | info         | —                                                                                                                              |
+| `auth.passkey.authenticate.fail`                    | warn         | `reason` (`unknown_credential`, `authentication_verification_failed`, `challenge_missing_or_expired`, …)                       |
+| `auth.recovery.ok`                                  | warn         | `passkeys_wiped`                                                                                                               |
+| `auth.recovery.fail`                                | warn         | `reason` (`invalid_recovery_code`, `missing_recovery_code`)                                                                    |
+| `backup.run.ok` / `backup.run.fail`                 | info / error | `trigger` (`cron` or `manual`), `key` and `size_bytes`, or `message`                                                           |
+| `backup.restore.ok` / `backup.restore.fail`         | warn / error | `key`, restored counts, or `message`                                                                                           |
+| `miniflux_instance.create` / `.update` / `.delete`  | info / warn  | `miniflux_instance_id`; on update, which fields changed (not their values)                                                     |
+| `mappings.save` / `mappings.restore`                | info         | `mappings` count, or `history_id` and `skipped_mappings`                                                                       |
+| `config.set`                                        | info         | `key`, `value` (only plain, non-secret keys are writable)                                                                      |
+| `config.rotate_keys.ok` / `config.rotate_keys.fail` | info / error | `current`, `rotated`, `already_current`, or the `failed` count                                                                 |
+| `youtube.oauth.connected` / `youtube.oauth.denied`  | info / warn  | `reason` on denial                                                                                                             |
+
+Recovery and new-passkey events are `warn` so they stand out: each one changes who can sign in.
 
 Stream values are sorted by ns-precision timestamp (Loki requires non-decreasing).
 
@@ -74,8 +101,14 @@ Stream values are sorted by ns-precision timestamp (Loki requires non-decreasing
 # Errors only
 {app="fluxtube"} |= "\"level\":\"error\""
 
-# Pinpoint a single run
-{app="fluxtube", run_id="<uuid-from-an-earlier-line>"}
+# Pinpoint a single sync run
+{app="fluxtube", service="sync", run_id="<uuid-from-an-earlier-line>"}
+
+# Dashboard audit trail: sign-ins, recovery, backups, edits
+{app="fluxtube", service="dashboard"} | json | event=~"auth\\..*|backup\\..*"
+
+# Was the recovery code used?
+{app="fluxtube", service="dashboard"} |= "\"event\":\"auth.recovery.ok\""
 
 # Count of "added" events per hour over the last 24h (derived metric)
 sum(count_over_time({app="fluxtube"} |= "\"event\":\"added\"" [1h]))

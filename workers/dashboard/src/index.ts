@@ -5,6 +5,7 @@ import { clearSessionCookieHeader } from './auth/session';
 import { AdminPasskeyRepo } from './repos/admin_passkey';
 import { generateBackup } from './backup';
 import { OtlpMetricsSink } from './metricsink';
+import { attachRequestLogging, buildLogger, logFor } from './request_log';
 import type { MetricsSink } from './metricsink';
 import { attachBackupRoutes } from './routes/backup';
 import { attachConfigRoutes } from './routes/config';
@@ -89,9 +90,21 @@ interface Env {
   GRAFANA_OTLP_URL?: string;
   GRAFANA_OTLP_USER?: string;
   GRAFANA_OTLP_TOKEN?: string;
+  /**
+   * Grafana Cloud Loki log shipping. All three must be set; otherwise the
+   * Worker logs to stdout only (`wrangler tail`).
+   */
+  GRAFANA_LOKI_URL?: string;
+  GRAFANA_LOKI_USER?: string;
+  GRAFANA_LOKI_TOKEN?: string;
 }
 
 const app = new Hono<{ Bindings: Env }>();
+
+// ─── Structured logging ──────────────────────────────────────────────────
+// First, so every route below can reach its request's logger.
+
+attachRequestLogging(app);
 
 // ─── Liveness / version probe ────────────────────────────────────────────
 // Public; used by CI deploy verification + curl smoke tests.
@@ -202,6 +215,7 @@ app.post('/api/auth/recovery', async (c) => {
   }
   const code = body.recovery_code;
   if (typeof code !== 'string' || code.length === 0) {
+    logFor(c.req.raw).warn('auth.recovery.fail', { reason: 'missing_recovery_code' });
     return c.json({ error: 'missing_recovery_code' }, 400);
   }
   const hash = await sha256Hex(code);
@@ -209,7 +223,11 @@ app.post('/api/auth/recovery', async (c) => {
     hash,
     Math.floor(Date.now() / 1000),
   );
-  if (wiped === 0) return c.json({ error: 'invalid_recovery_code' }, 401);
+  if (wiped === 0) {
+    logFor(c.req.raw).warn('auth.recovery.fail', { reason: 'invalid_recovery_code' });
+    return c.json({ error: 'invalid_recovery_code' }, 401);
+  }
+  logFor(c.req.raw).warn('auth.recovery.ok', { passkeys_wiped: wiped });
 
   const headers = new Headers({ 'Content-Type': 'application/json' });
   headers.append('Set-Cookie', clearSessionCookieHeader());
@@ -245,9 +263,15 @@ export async function scheduledHandler(
 ): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   const metrics = buildMetricsSink(env, crypto.randomUUID());
+  const { logger, shipping } = buildLogger(env);
   try {
     const result = await generateBackup(env, new Date());
     await new ConfigRepo(env.DB).setPlain('backup_last_success_at', String(now), now);
+    logger.info('backup.run.ok', {
+      trigger: 'cron',
+      key: result.key,
+      size_bytes: result.sizeBytes,
+    });
     emitBackupMetrics(metrics, ctx, env, {
       outcome: 'success',
       sizeBytes: result.sizeBytes,
@@ -255,9 +279,15 @@ export async function scheduledHandler(
     });
   } catch (err) {
     await new ConfigRepo(env.DB).setPlain('backup_last_failure_at', String(now), now);
+    logger.error('backup.run.fail', {
+      trigger: 'cron',
+      message: err instanceof Error ? err.message : String(err),
+    });
     emitBackupMetrics(metrics, ctx, env, { outcome: 'failure' });
     // Re-throw so the cron surfaces the failure to Cloudflare's execution log.
     throw err;
+  } finally {
+    if (shipping) logger.flush(ctx);
   }
 }
 

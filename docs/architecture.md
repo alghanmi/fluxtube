@@ -284,7 +284,10 @@ When `GRAFANA_LOKI_URL` / `_USER` / `_TOKEN` are set, every line is also fanned 
 
 - Buffered in memory during the run.
 - Flushed via `ctx.waitUntil(fetch(...))` at end-of-run (success **or** fatal). A background `POST /sync` returns 202 before its run has finished, so it flushes again when that run settles; the metric sink follows the same rule.
-- One stream per invocation, labels `{app: "fluxtube", env: "production", run_id: "<uuid>"}`.
+- One stream per invocation, labels `{app: "fluxtube", service: "sync", env: "production", instance_id, version, run_id: "<uuid>"}`.
+
+The dashboard Worker uses a copy of the same logger and sink (`workers/dashboard/src/logger.ts`, `logsink.ts`, wired per request in `request_log.ts`) with `service: "dashboard"` and no `run_id`. It logs an audit trail of admin actions: passkey and recovery outcomes, backup runs and restores, Miniflux instance, mapping and config edits, and the YouTube OAuth outcome. See `docs/observability.md` → _Dashboard Worker events_.
+
 - Fire-and-forget; a Loki outage logs `loki_push_failed` at warn and never affects the sync.
 
 See `docs/observability.md` for query examples.
