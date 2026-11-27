@@ -37,7 +37,7 @@
   "for": "15m",
   "annotations": {
     "summary": "p95 run duration across the last 6 hours of runs is above 5 minutes.",
-    "description": "The p95 is taken across the instance's runs in the window, not within one run. 300 s is several times a normal run and well inside the limits: a Cron Trigger invocation may run for 15 minutes of wall time, and CPU time is a separate budget (10 ms on Workers Free, 30 s by default on Workers Paid) that I/O wait does not count against. Pass 1 waits on one D1 lookup per unread entry, so wall time grows with the unread backlog: check `fluxtube_unread_entries` first. Otherwise look for upstream slowness (Miniflux, YouTube, D1) in the `sync_complete` lines in Loki: `{app=\"fluxtube\"} |= \"sync_complete\"`."
+    "description": "The p95 is taken across the instance's runs in the window, not within one run. 300 s is several times a normal run and well inside the limits: a Cron Trigger invocation may run for 15 minutes of wall time, and CPU time is a separate budget (10 ms on Workers Free, 30 s by default on Workers Paid) that I/O wait does not count against. Pass 1 reads each mapped playlist's tracked entries from D1 in one query and then walks every unread entry, inserting the untracked ones one YouTube call at a time, so wall time grows with the unread backlog and with the number of new entries: check `fluxtube_unread_entries` and `fluxtube_items_added` first. Otherwise look for upstream slowness (Miniflux, YouTube, D1) in the `sync_complete` lines in Loki: `{app=\"fluxtube\"} |= \"sync_complete\"`."
   },
   "labels": {
     "app": "fluxtube",
