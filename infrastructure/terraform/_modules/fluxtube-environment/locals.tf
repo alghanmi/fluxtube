@@ -27,6 +27,7 @@ locals {
     MINIFLUX_URL              = var.miniflux_url
     CATEGORY_PLAYLIST_MAPPING = var.category_playlist_mapping
     SYNC_LOG_LEVEL            = var.sync_log_level
+    PASS2_EVERY_N_RUNS        = tostring(var.pass2_every_n_runs)
     INSTANCE_ID               = var.instance_id
     HEARTBEAT_URL             = var.heartbeat_url
     HEARTBEAT_URL_AUTH        = var.heartbeat_url_auth

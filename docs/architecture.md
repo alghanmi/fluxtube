@@ -86,7 +86,7 @@ YouTube also answers 403 when the quota is exhausted or a rate limit trips, so t
 
 ### Pass 2 — detect removals across all tracked playlists
 
-For each distinct `playlist_id` in D1:
+On scheduled runs, only when `PASS2_EVERY_N_RUNS` says this run is due (see [YouTube API quota budget](#youtube-api-quota-budget)); otherwise the run logs `pass2_skipped`. For each distinct `playlist_id` in D1:
 
 1. Fetch the playlist's current videos.
 2. Load all tracked rows for that playlist.
@@ -223,12 +223,17 @@ The mapping table's compound uniqueness (`miniflux_instance_id, miniflux_categor
 
 10,000 units per day default. Per operation:
 
-| Operation              | Cost | Frequency                        |
-| ---------------------- | ---- | -------------------------------- |
-| `playlistItems.list`   | 1    | Once per unique playlist per run |
-| `playlistItems.insert` | 50   | Once per new video               |
+| Operation              | Cost           | Frequency                                                                                                                                      |
+| ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `playlistItems.list`   | 1 per 50 items | Pass 1: once per unique playlist per run, only if an unread entry is untracked. Pass 2: once per tracked playlist, on runs that include Pass 2 |
+| `playlistItems.insert` | 50             | Once per new video                                                                                                                             |
 
 At 48 runs/day with moderate volume (~10 new videos), expected daily burn is well under 1,000 units. The Worker aborts the current run with `FatalError('quota_exhausted')` if that run alone crosses 8,000 units. The counter is per run: it cannot see what earlier runs or the dashboard Worker spent, so the daily limit itself is detected from YouTube's answer. A `quotaExceeded` / `dailyLimitExceeded` / rate-limit reason on any call ends the run with the same `quota_exhausted` outcome, without marking anything read.
+
+Listing is the cost that grows on its own: unwatched videos stay in the playlist, so each listing of a playlist costs one more unit for every 50 videos you have not watched, on every run. Two things keep that in check:
+
+- **Pass 1 skips listings that cannot change anything.** A pair's playlist is listed only when at least one unread entry (a YouTube URL the pair would not drop as a Short) has no D1 row. When every unread entry is already tracked, nothing could be added or backfilled, so the list call is skipped and counted in `playlist_lists_skipped`.
+- **Pass 2 can run on every Nth scheduled run.** `PASS2_EVERY_N_RUNS` (Terraform `pass2_every_n_runs`, default `1` = every run) is decided from the cron's scheduled time, with no state: the schedule is cut into slots of the cron's interval counted from the Unix epoch, and Pass 2 runs in slots whose index is a multiple of N. With N = 4 on `*/30`, that is the runs at 00:00, 02:00, 04:00 … UTC, and a removal is noticed within 2 hours instead of 30 minutes. The interval is read from a `*/M * * * *` expression (M dividing 60); any other schedule logs `pass2_every_n_unsupported_cron` and runs Pass 2 every run. A manual `POST /sync` always runs Pass 2.
 
 Two things we explicitly _don't_ do:
 

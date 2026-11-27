@@ -5,6 +5,7 @@ import { emitRunMetrics, OtlpMetricsSink } from './metricsink';
 import { MinifluxClient } from './miniflux';
 import { authorized, handleFetch } from './router';
 import { loadRuntimeConfig, type NormalizedRuntimeConfig } from './runtime_config';
+import { decidePass2, parseEveryN } from './schedule';
 import { QueueState } from './state';
 import { runSync, type SyncDeps } from './sync';
 import { FatalError } from './types';
@@ -102,11 +103,7 @@ function fatalOutcome(
 }
 
 export default {
-  async scheduled(
-    _controller: ScheduledController,
-    env: Env,
-    ctx: ExecutionContext,
-  ): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const runId = crypto.randomUUID();
     const sink = buildLokiSink(env, runId);
     const metrics = buildMetricsSink(env, runId);
@@ -152,7 +149,19 @@ export default {
     let deps: SyncDeps | undefined;
     try {
       deps = buildDeps(runtime, env, logger);
-      const summary = await runSync(runtime.mappings, deps);
+      const pass2 = decidePass2(
+        controller.scheduledTime,
+        controller.cron,
+        parseEveryN(env.PASS2_EVERY_N_RUNS),
+      );
+      if (pass2.reason === 'unsupported_cron') {
+        logger.warn('pass2_every_n_unsupported_cron', {
+          cron: controller.cron,
+          every_n: pass2.everyN,
+          hint: 'PASS2_EVERY_N_RUNS needs a "*/M * * * *" schedule; running Pass 2 every run.',
+        });
+      }
+      const summary = await runSync(runtime.mappings, deps, { runPass2: pass2.run });
 
       if (metrics) {
         emitRunMetrics(metrics, summary, 'success', startedAt, commonAttributes);

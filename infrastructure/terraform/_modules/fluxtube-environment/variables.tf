@@ -62,6 +62,17 @@ variable "sync_log_level" {
   }
 }
 
+variable "pass2_every_n_runs" {
+  description = "Scheduled sync runs include Pass 2 (removal detection) only on every Nth cron slot. 1 = every run. With the default */30 schedule, 4 means a video you remove is noticed within 2 hours and saves about three quarters of Pass 2's list quota. Needs a \"*/M * * * *\" cron_schedule; any other schedule runs Pass 2 every run. Manual POST /sync always runs Pass 2."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.pass2_every_n_runs >= 1 && var.pass2_every_n_runs <= 48 && floor(var.pass2_every_n_runs) == var.pass2_every_n_runs
+    error_message = "pass2_every_n_runs must be an integer between 1 and 48."
+  }
+}
+
 variable "heartbeat_url" {
   description = "Deprecated: prefer the HEARTBEAT_URL Worker secret. A value here becomes a plain_text binding, stored in Terraform state; a ping URL is a credential. Healthchecks.io base URL — no trailing slash, no /fail suffix. Empty disables heartbeats."
   type        = string
