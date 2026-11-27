@@ -8,12 +8,12 @@
       "datasourceUid": "${DS_PROMETHEUS}",
       "queryType": "",
       "relativeTimeRange": {
-        "from": 7200,
+        "from": 10800,
         "to": 0
       },
       "model": {
         "refId": "A",
-        "expr": "max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals[2h]))",
+        "expr": "max by (instance_id) (last_over_time(fluxtube_pass2_pending_removals[3h]))",
         "instant": true
       }
     },
@@ -34,10 +34,10 @@
   ],
   "noDataState": "OK",
   "execErrState": "Error",
-  "for": "1h",
+  "for": "2h30m",
   "annotations": {
     "summary": "Videos removed from a playlist are still tracked in D1 after Pass 2 ran.",
-    "description": "`fluxtube_pass2_pending_removals` has stayed above zero: the user removed videos from a playlist, Pass 2 saw it, and processing the removal (mark the Miniflux entry read, then delete the D1 row) kept failing. The gauge is zero when the user removed nothing, so a quiet week does not fire this rule. Each run retries, so a transient failure clears itself; one that lasts more than an hour does not. First check Loki for the failing step: `{app=\"fluxtube\"} |= \"removal_processing_failed\"`. Usual causes: Miniflux returning 5xx on mark-read, or a D1 error. `GET /audit` lists the rows under `tracked_but_missing_from_playlist`."
+    "description": "`fluxtube_pass2_pending_removals` has stayed above zero across consecutive Pass 2 runs: the user removed videos from a playlist, Pass 2 saw it, and processing the removal (mark the Miniflux entry read, then delete the D1 row) kept failing. The gauge is zero when the user removed nothing, so a quiet week does not fire this rule. The rule reads the latest Pass 2 result (`last_over_time`), so one failed run cleared by the next does not fire. Pass 2 runs on every Nth scheduled run (`PASS2_EVERY_N_RUNS`, default 4), which on the default `*/30` schedule is once every 2 hours, and its gauges are reported only by runs that ran it. The 3-hour window always holds at least one such run at the default; if you raise N, widen the window past N × the cron interval and keep `for` longer than that interval (here 2h30m, so two Pass 2 runs in a row must report pending removals). First check Loki for the failing step: `{app=\"fluxtube\"} |= \"removal_processing_failed\"`. Usual causes: Miniflux returning 5xx on mark-read, or a D1 error. `GET /audit` lists the rows under `tracked_but_missing_from_playlist`."
   },
   "labels": {
     "app": "fluxtube",
