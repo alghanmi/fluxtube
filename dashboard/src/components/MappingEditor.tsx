@@ -671,7 +671,7 @@ function FloatingActionBar(props: {
             onClick={onSave}
             disabled={!dirty}
           >
-            <TubeIcon name="save" size={16} />
+            <TubeIcon name="confirm" size={16} />
             Save changes
           </button>
         )}
