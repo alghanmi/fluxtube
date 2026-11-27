@@ -82,7 +82,7 @@ For each `(category, playlist, skip_shorts?)` in the mapping:
 
 YouTube also answers 403 when the quota is exhausted or a rate limit trips, so the status alone is not enough. Every non-2xx from `playlistItems.insert` and `playlistItems.list` is classified by `error.errors[0].reason` first: `quotaExceeded`, `dailyLimitExceeded`, `rateLimitExceeded` and `userRateLimitExceeded` become `FatalError('quota_exhausted')`, and the entry stays unread for a later run. Only the remaining 404 / 403 reasons on insert are `VideoUnavailableError`.
 
-`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows. A fatal run still pushes `fluxtube.runs` (with the fatal outcome) and `fluxtube.quota.used` (the units spent before it failed).
+`FatalError` (`quota_exhausted`, `invalid_grant`) escapes; the top-level handler pings the failure URL and rethrows. A fatal run still pushes `fluxtube.runs` (with the fatal outcome) and `fluxtube.quota.used` (the units spent before it failed). A cron run whose runtime config fails to load (`sync_config_load_failed`) pushes `fluxtube.runs{outcome="fatal_config"}` before it rethrows, so it counts as a failing run rather than a gap.
 
 ### Pass 2 — detect removals across all tracked playlists
 

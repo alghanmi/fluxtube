@@ -42,7 +42,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Number of FluxTube runs broken down by outcome (success / fatal_invalid_grant / fatal_quota_exhausted / fatal_other). Each run pushes one fluxtube_runs sample; this stacks the sum over the panel's window.",
+      "description": "Number of FluxTube runs broken down by outcome (success / fatal_config / fatal_invalid_grant / fatal_quota_exhausted / fatal_other). fatal_config is a run that could not load its runtime config. Each run pushes one fluxtube_runs sample; this stacks the sum over the panel's window.",
       "fieldConfig": {
         "defaults": {
           "color": {

@@ -11,7 +11,7 @@ import { runSync, type SyncDeps } from './sync';
 import { FatalError } from './types';
 import { YouTubeClient } from './youtube';
 import type { LogSink } from './logsink';
-import type { MetricsSink } from './metricsink';
+import type { MetricsSink, RunOutcome } from './metricsink';
 import type { Env } from './types';
 import type { Logger } from './logger';
 
@@ -99,9 +99,7 @@ function warnToStderr(event: string, fields?: Record<string, unknown>): void {
   );
 }
 
-function fatalOutcome(
-  err: unknown,
-): 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other' {
+function fatalOutcome(err: unknown): Exclude<RunOutcome, 'success' | 'fatal_config'> {
   if (err instanceof FatalError) {
     if (err.reason === 'invalid_grant') return 'fatal_invalid_grant';
     if (err.reason === 'quota_exhausted') return 'fatal_quota_exhausted';
@@ -115,6 +113,14 @@ export default {
     const sink = buildLokiSink(env, runId);
     const metrics = buildMetricsSink(env, runId);
     const startedAt = new Date();
+
+    // Common attributes for every OTLP data point. instance_id lives as a
+    // per-sample attribute (Prometheus label) so Grafana's label_values()
+    // template variable finds it. Resource-attribute-only labels land on
+    // target_info, not on individual metric series.
+    const commonAttributes: Record<string, string> = {
+      instance_id: env.INSTANCE_ID ?? 'unknown',
+    };
 
     // Dual-mode config load. In D1-managed mode (admin_passkey present)
     // this reads mappings + credentials from D1; otherwise it falls back
@@ -131,20 +137,23 @@ export default {
       if (env.HEARTBEAT_URL) {
         ctx.waitUntil(ping(env.HEARTBEAT_URL, 'fail', bootstrapLogger));
       }
+      // Report the run so the outcome panel and the missed-runs rule see a
+      // failing run rather than a gap that reads as idle.
+      if (metrics) {
+        metrics.push({
+          name: 'fluxtube.runs',
+          value: 1,
+          ts: startedAt,
+          attributes: { ...commonAttributes, outcome: 'fatal_config' },
+        });
+        metrics.flush(ctx);
+      }
       bootstrapLogger.flush(ctx);
       throw err;
     }
 
     // Post-load: log level comes from the resolved runtime (env or D1-derived).
     const logger = createLogger(parseLogLevel(runtime.syncLogLevel), sink);
-
-    // Common attributes for every OTLP data point. instance_id lives as a
-    // per-sample attribute (Prometheus label) so Grafana's label_values()
-    // template variable finds it. Resource-attribute-only labels land on
-    // target_info, not on individual metric series.
-    const commonAttributes: Record<string, string> = {
-      instance_id: env.INSTANCE_ID ?? 'unknown',
-    };
 
     // Optional start-ping; fire-and-forget but kept alive past the handler.
     if (env.HEARTBEAT_URL) {

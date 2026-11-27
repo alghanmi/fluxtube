@@ -167,6 +167,14 @@ export function buildOtlpPayload(
 }
 
 /**
+ * Values of the `outcome` label on `fluxtube.runs`. `fatal_config` is a
+ * run that could not load its runtime config, so it never reached
+ * `runSync`; the other `fatal_*` values are a `runSync` that threw.
+ */
+export type RunOutcome =
+  'success' | 'fatal_config' | 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other';
+
+/**
  * Push the gauge samples that summarise one `runSync` invocation onto
  * the sink: 11 fixed gauges, plus the backlog gauges when the summary
  * carries them (one `fluxtube.playlist.items` / `fluxtube.tracked.rows`
@@ -178,7 +186,7 @@ export function buildOtlpPayload(
 export function emitRunMetrics(
   sink: MetricsSink,
   summary: RunMetricsInput,
-  outcome: 'success' | 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other',
+  outcome: RunOutcome,
   ts: Date,
   commonAttributes?: Record<string, string>,
 ): void {
