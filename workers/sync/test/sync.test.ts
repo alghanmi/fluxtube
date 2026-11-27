@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../src/logger';
+import type { LogEntry, LogSink } from '../src/logsink';
 import { QueueState } from '../src/state';
 import { runSync } from '../src/sync';
 import { FatalError, MinifluxEntryNotFoundError, VideoUnavailableError } from '../src/types';
@@ -316,6 +317,32 @@ describe('runSync — Pass 1: add new videos', () => {
     const state = new QueueState(db);
     await runSync(mapping, { miniflux, youtube, state, logger });
     expect(inserted).toEqual([{ playlistId: 'PLa', videoId: 'aaaaaaaaaaa' }]);
+  });
+
+  it('not_a_youtube_url: two runs over the same entry emit no warn line and count it each run', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux, marked } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: {
+        1: [{ id: 100, url: 'https://example.com/article', title: 'Post', status: 'unread' }],
+      },
+    });
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [] } });
+    const entries: LogEntry[] = [];
+    const sink: LogSink = { push: (e) => entries.push(e), flush: () => {} };
+    const debugLogger = createLogger('debug', sink);
+
+    const state = new QueueState(db);
+    const first = await runSync(mapping, { miniflux, youtube, state, logger: debugLogger });
+    const second = await runSync(mapping, { miniflux, youtube, state, logger: debugLogger });
+
+    expect(first.skipped_not_youtube).toBe(1);
+    expect(second.skipped_not_youtube).toBe(1);
+    const lines = entries.filter((e) => e.event === 'not_a_youtube_url');
+    expect(lines).toHaveLength(2);
+    expect(lines.filter((e) => e.level === 'warn' || e.level === 'error')).toHaveLength(0);
+    // Never marked read: it may be a post the user wants to read.
+    expect(marked).toEqual([]);
   });
 
   it('warns and continues when a configured Miniflux category does not exist', async () => {

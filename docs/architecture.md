@@ -72,7 +72,7 @@ For each `(category, playlist, skip_shorts?)` in the mapping:
 2. Fetch unread entries in that category, paginated 100 at a time, **oldest first** so playlist order is chronological.
 3. Fetch current YouTube playlist contents (once per unique `playlist_id` per run, cached). A 5xx page is retried once after a short wait. If the listing still fails (5xx, or a transient 404), log `youtube_list_playlist_failed` with `phase: "pass1"`, count the pair in `pairs_skipped` and move on to the next pair; the next run retries it. Quota and auth failures still abort the run.
 4. For each entry, parse the URL with `extractVideo(url)` → `{ videoId, isShort } | null`:
-   - If parse fails → log `not_a_youtube_url` and continue (channel pages, malformed links, etc.).
+   - If parse fails → count it in the run summary's `skipped_not_youtube`, log `not_a_youtube_url` at **debug** and continue (channel pages, malformed links, etc.). The entry is not marked read (it may be a post you want to read in Miniflux), so it is counted again on every run; `GET /audit` lists these entries per pair.
    - If `pair.skipShorts && isShort` → `miniflux.markRead([entry.id])`, log `skipped_short`, continue.
    - If the entry is already tracked for this playlist → log `skipped_tracked`, continue. _(Checked in memory against the playlist's tracked entry ids, loaded with one D1 query per unique playlist per run, so lookups do not grow with the unwatched backlog.)_
    - If `videoId` is already in the playlist → backfill the D1 row using the real `playlistItemId` from the `playlistItems.list` response, log `tracked_existing_in_playlist`, continue. _(Handles the user adding videos manually and prior-run D1 rows that were lost.)_
