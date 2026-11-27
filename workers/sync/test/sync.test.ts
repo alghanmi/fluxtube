@@ -92,7 +92,9 @@ function fakeYouTube(opts: FakeYouTubeOptions): {
       if (opts.fatalOnList) throw new FatalError('quota_exhausted', 'simulated');
       const perPlaylistFatal = opts.listFatalByPlaylist?.get(playlistId);
       if (perPlaylistFatal) throw perPlaylistFatal;
-      return state[playlistId] ?? [];
+      // A copy, like the real client: the run must not see later inserts
+      // through the list it was handed.
+      return [...(state[playlistId] ?? [])];
     }),
     insertPlaylistItem: vi.fn(async (playlistId: string, videoId: string) => {
       if (opts.unavailableVideoIds?.has(videoId)) {
@@ -574,5 +576,103 @@ describe('runSync — fatal errors', () => {
     const state = new QueueState(db);
     await runSync([], { miniflux, youtube, state, logger });
     expect(miniflux.listCategories).not.toHaveBeenCalled();
+  });
+});
+
+describe('runSync — backlog summary fields', () => {
+  it('reports playlist size, tracked rows, unread entries and skipped pairs', async () => {
+    const mapping: CategoryPlaylistMapping[] = [
+      { category: 'X', playlistId: 'PLa' },
+      { category: 'Missing', playlistId: 'PLb' },
+    ];
+    const { client: miniflux } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: {
+        1: [
+          {
+            id: 1,
+            url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
+            title: 'a',
+            status: 'unread',
+          },
+          {
+            id: 2,
+            url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb',
+            title: 'b',
+            status: 'unread',
+          },
+        ],
+      },
+    });
+    const { client: youtube } = fakeYouTube({
+      initialItems: { PLa: [{ playlistItemId: 'PI_x', videoId: 'xxxxxxxxxxx' }] },
+    });
+
+    const state = new QueueState(db);
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(summary.unread_entries).toEqual({ X: 2 });
+    // One pre-existing video plus the two this run added.
+    expect(summary.playlist_items).toEqual({ PLa: 3 });
+    expect(summary.tracked_rows).toEqual({ PLa: 2 });
+    // The 'Missing' category does not exist in Miniflux.
+    expect(summary.pairs_skipped).toBe(1);
+    expect(summary.pass2_pending_removals).toBe(0);
+  });
+
+  it('counts a removal that could not be processed as pending, and its row as still tracked', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: { 1: [] },
+      markReadFails: new Set([100]),
+    });
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [] } });
+
+    const state = new QueueState(db);
+    for (const [entry, video] of [
+      [100, 'aaaaaaaaaaa'],
+      [101, 'bbbbbbbbbbb'],
+    ] as const) {
+      await state.insert({
+        minifluxEntryId: entry,
+        youtubeVideoId: video,
+        youtubePlaylistId: 'PLa',
+        playlistItemId: `PI${entry}`,
+        addedAt: 1,
+      });
+    }
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(summary.pass2_pending_removals).toBe(1);
+    expect(summary.tracked_rows).toEqual({ PLa: 1 });
+    expect(summary.playlist_items).toEqual({ PLa: 0 });
+  });
+
+  it('counts a Pass 2 playlist that could not be listed as a skipped pair', async () => {
+    const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+    const { client: miniflux } = fakeMiniflux({
+      categories: [{ id: 1, title: 'X' }],
+      unreadByCategory: { 1: [] },
+    });
+    const { client: youtube } = fakeYouTube({
+      initialItems: { PLa: [] },
+      listFatalByPlaylist: new Map([
+        ['PLstale', new FatalError('playlist_list_failed', 'simulated 404')],
+      ]),
+    });
+    const state = new QueueState(db);
+    await state.insert({
+      minifluxEntryId: 300,
+      youtubeVideoId: 'ccccccccccc',
+      youtubePlaylistId: 'PLstale',
+      playlistItemId: 'PI2',
+      addedAt: 1,
+    });
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+    expect(summary.pairs_skipped).toBe(1);
+    expect(summary.tracked_rows).toEqual({});
   });
 });
