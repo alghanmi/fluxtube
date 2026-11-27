@@ -40,6 +40,14 @@ export interface RunSummary {
    * again on every run; this is a level, not a rate.
    */
   skipped_not_youtube: number;
+  /**
+   * Pairs whose playlist Pass 1 did not list because every unread entry was
+   * already tracked (or needs no playlist lookup), so the listing could not
+   * change anything.
+   */
+  playlist_lists_skipped: number;
+  /** False when this run left out Pass 2 (`PASS2_EVERY_N_RUNS`). */
+  pass2_ran: boolean;
   quota_used: number;
   duration_ms: number;
 }
@@ -56,7 +64,17 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
     removal_errors: 0,
     pairs_skipped: 0,
     skipped_not_youtube: 0,
+    playlist_lists_skipped: 0,
+    pass2_ran: false,
   };
+}
+
+export interface RunOptions {
+  /**
+   * Whether this run includes Pass 2 (removal detection). Default true.
+   * Scheduled runs set it from `PASS2_EVERY_N_RUNS`; manual runs never do.
+   */
+  runPass2?: boolean;
 }
 
 /**
@@ -75,6 +93,7 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
 export async function runSync(
   mapping: CategoryPlaylistMapping[],
   deps: SyncDeps,
+  options: RunOptions = {},
 ): Promise<RunSummary> {
   const { miniflux, youtube, state, logger } = deps;
   const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
@@ -152,9 +171,31 @@ export async function runSync(
       continue;
     }
 
+    // The listing is only needed to find an untracked entry's video in the
+    // playlist (backfill) or to avoid inserting a duplicate. When every
+    // unread entry is already tracked, not a YouTube URL, or a Short this
+    // pair drops, the listing cannot change what Pass 1 does: skip it and
+    // save the quota. Pass 2 lists the playlist itself when it runs.
+    const needsListing = unread.some((entry) => {
+      if (tracked.has(entry.id)) return false;
+      const extracted = extractVideo(entry.url);
+      if (extracted === null) return false;
+      return !(pair.skipShorts === true && extracted.isShort);
+    });
+
     let playlistItems: PlaylistItemRef[];
     try {
-      playlistItems = await getPlaylistItems(pair.playlistId);
+      if (needsListing) {
+        playlistItems = await getPlaylistItems(pair.playlistId);
+      } else {
+        // Not cached: Pass 2 must see the real listing, not this stand-in.
+        playlistItems = [];
+        counts.playlist_lists_skipped++;
+        logger.debug('playlist_list_skipped', {
+          playlist_id: pair.playlistId,
+          unread: unread.length,
+        });
+      }
     } catch (err) {
       // A failed listing (YouTube 5xx, a transient 404) is about this one
       // playlist: skip the pair and let the next run retry it. Quota and
@@ -308,7 +349,12 @@ export async function runSync(
   }
 
   // ── Pass 2: detect removals across all tracked playlists ──────────────────
-  const trackedPlaylistIds = await state.allPlaylistIds();
+  // Skipped on runs PASS2_EVERY_N_RUNS leaves out: a removal is then noticed
+  // on the next run that includes Pass 2.
+  const runPass2 = options.runPass2 ?? true;
+  if (!runPass2) logger.info('pass2_skipped', { reason: 'not_due' });
+  counts.pass2_ran = runPass2;
+  const trackedPlaylistIds = runPass2 ? await state.allPlaylistIds() : [];
 
   for (const playlistId of trackedPlaylistIds) {
     let playlistItems: PlaylistItemRef[];
