@@ -81,7 +81,11 @@ describe('MappingEditor', () => {
     await settle();
   }
 
-  it('gives the row edit button its label and a pencil, not the save glyph', async () => {
+  // The design bundle's old `save` glyph: a vertical arrow over a tray,
+  // which reads as "download". No control in the editor may draw it.
+  const DOWNLOAD_ARROW = 'M12 4.5 L12 14.5';
+
+  it('gives the row edit button its label and a pencil, not the download arrow', async () => {
     await mount();
     const edit = root.querySelector('button[aria-label="Edit mapping"]');
     expect(edit).not.toBeNull();
@@ -89,9 +93,42 @@ describe('MappingEditor', () => {
       p.getAttribute('d'),
     );
     // The edit glyph's outline: a pencil body ending in a tip at the
-    // bottom left. The save glyph is a vertical arrow over a tray.
+    // bottom left.
     expect(paths).toContain('M15 5.5 L18.5 9 L9 18.5 L5 19 L5.5 15 Z');
-    expect(paths).not.toContain('M12 4.5 L12 14.5');
+    expect(paths).not.toContain(DOWNLOAD_ARROW);
+  });
+
+  it('shows Save changes with a check mark, and no control draws a download arrow', async () => {
+    await mount();
+    await act(() => {
+      rowToggle().click();
+    });
+    await settle();
+
+    const save = Array.from(root.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Save changes',
+    );
+    if (!(save instanceof HTMLButtonElement)) throw new Error('save button not found');
+    const icon = save.querySelector('svg');
+    expect(icon?.getAttribute('data-icon')).toBe('confirm');
+    expect(icon?.getAttribute('aria-hidden')).toBe('true');
+
+    const allPaths = Array.from(root.querySelectorAll('svg path')).map((p) => p.getAttribute('d'));
+    expect(allPaths).not.toContain(DOWNLOAD_ARROW);
+  });
+
+  it('labels both row actions and names their glyphs', async () => {
+    await mount();
+    const actions = root.querySelector('.me-row-actions');
+    expect(actions).not.toBeNull();
+    const labels = Array.from(actions?.querySelectorAll('button') ?? []).map((b) =>
+      b.getAttribute('aria-label'),
+    );
+    expect(labels).toEqual(['Edit mapping', 'Remove mapping']);
+    const glyphs = Array.from(actions?.querySelectorAll('svg') ?? []).map((g) =>
+      g.getAttribute('data-icon'),
+    );
+    expect(glyphs).toEqual(['edit', 'discard']);
   });
 
   function rowToggle(): HTMLInputElement {
