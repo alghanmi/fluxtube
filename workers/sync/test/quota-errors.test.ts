@@ -517,6 +517,8 @@ describe('fatal quota run pushes fluxtube.quota.used', () => {
     expect(quota).toHaveLength(1);
     // One list page (1 unit) + one refused insert (50 units).
     expect(quota[0]?.value).toBe(51);
+    // Scheduled runs write their own series, apart from manual runs.
+    expect(pushed.every((p) => p.attributes['trigger'] === 'scheduled')).toBe(true);
   });
 
   it('manual POST /sync?wait=1: OTLP payload carries the quota the failed run spent', async () => {
@@ -540,5 +542,6 @@ describe('fatal quota run pushes fluxtube.quota.used', () => {
     const quota = pushed.filter((p) => p.name === 'fluxtube.quota.used');
     expect(quota).toHaveLength(1);
     expect(quota[0]?.value).toBe(51);
+    expect(pushed.every((p) => p.attributes['trigger'] === 'manual')).toBe(true);
   });
 });
