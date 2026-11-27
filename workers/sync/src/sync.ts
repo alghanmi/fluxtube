@@ -31,10 +31,25 @@ export interface RunSummary {
   removal_errors: number;
   quota_used: number;
   duration_ms: number;
+  /** Items in each playlist listed this run (after this run's inserts), keyed by playlist id. */
+  playlist_items: Record<string, number>;
+  /** D1 rows left for each playlist Pass 2 read, after this run's deletions, keyed by playlist id. */
+  tracked_rows: Record<string, number>;
+  /** Unread entries listed in each mapped Miniflux category, keyed by category name. */
+  unread_entries: Record<string, number>;
+  /** Rows whose video left the playlist but which are still in D1 after this run. */
+  pass2_pending_removals: number;
+  /** Mapping pairs (Pass 1) or tracked playlists (Pass 2) skipped this run. */
+  pairs_skipped: number;
 }
 
 function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
   return {
+    playlist_items: {},
+    tracked_rows: {},
+    unread_entries: {},
+    pass2_pending_removals: 0,
+    pairs_skipped: 0,
     added: 0,
     marked_read: 0,
     skipped_tracked: 0,
@@ -97,6 +112,7 @@ export async function runSync(
         category: pair.category,
         playlist_id: pair.playlistId,
       });
+      counts.pairs_skipped++;
       continue;
     }
 
@@ -109,8 +125,10 @@ export async function runSync(
         category_id: categoryId,
         error: errMsg(err),
       });
+      counts.pairs_skipped++;
       continue;
     }
+    counts.unread_entries[pair.category] = unread.length;
 
     let playlistItems: PlaylistItemRef[];
     try {
@@ -121,6 +139,7 @@ export async function runSync(
         playlist_id: pair.playlistId,
         error: errMsg(err),
       });
+      counts.pairs_skipped++;
       continue;
     }
     // videoId → PlaylistItemRef lookup so we can grab the real playlistItemId
@@ -277,6 +296,7 @@ export async function runSync(
           playlist_id: playlistId,
           hint: 'Playlist returned 404 — deleted or from a prior config. Consider cleaning the D1 queue rows for this playlist.',
         });
+        counts.pairs_skipped++;
         continue;
       }
       if (err instanceof FatalError) throw err;
@@ -285,6 +305,7 @@ export async function runSync(
         phase: 'pass2',
         error: errMsg(err),
       });
+      counts.pairs_skipped++;
       continue;
     }
     const currentVideoIds = new Set(playlistItems.map((it) => it.videoId));
@@ -297,8 +318,10 @@ export async function runSync(
         playlist_id: playlistId,
         error: errMsg(err),
       });
+      counts.pairs_skipped++;
       continue;
     }
+    counts.tracked_rows[playlistId] = tracked.length;
 
     for (const row of tracked) {
       if (currentVideoIds.has(row.youtubeVideoId)) continue;
@@ -339,9 +362,11 @@ export async function runSync(
         }
 
         await state.delete(row.minifluxEntryId, playlistId);
+        counts.tracked_rows[playlistId] = (counts.tracked_rows[playlistId] ?? 1) - 1;
       } catch (err) {
         if (err instanceof FatalError) throw err;
         counts.removal_errors++;
+        counts.pass2_pending_removals++;
         logger.error('removal_processing_failed', {
           entry_id: row.minifluxEntryId,
           video_id: row.youtubeVideoId,
@@ -350,6 +375,10 @@ export async function runSync(
         });
       }
     }
+  }
+
+  for (const [playlistId, items] of playlistCache) {
+    counts.playlist_items[playlistId] = items.length;
   }
 
   const summary: RunSummary = {

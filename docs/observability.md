@@ -4,7 +4,7 @@ Four surfaces, in order of how much fidelity they give you:
 
 1. **Healthchecks.io** — primary dead-man's switch + typed per-reason failure alerts.
 2. **Grafana Cloud Loki** — every log line, queryable for ~14 days.
-3. **Grafana Cloud Mimir (via OTLP/HTTP)** — 11 gauge metrics per run, queryable with PromQL; dashboards live here.
+3. **Grafana Cloud Mimir (via OTLP/HTTP)** — gauge metrics per run (run counters plus backlog sizes), queryable with PromQL; dashboards live here.
 4. **`wrangler tail fluxtube-<instance_id>-sync`** — live stdout for the current invocation.
 
 Plus the `GET /audit` endpoint, which is a snapshot of state rather than a stream of events.
@@ -170,6 +170,18 @@ All gauges — Workers are stateless, so cumulative counters would need D1 round
 | `fluxtube_run_duration_seconds`               | `summary.duration_ms / 1000`           | Wall time                                                                              |
 | `fluxtube_runs`                               | `1` per run                            | Carries `outcome ∈ {success, fatal_invalid_grant, fatal_quota_exhausted, fatal_other}` |
 
+Backlog gauges: how big the queues are, rather than what the run did. Emitted on successful runs only (a fatal run has no summary).
+
+| PromQL name                       | Labels        | Source field                     | Notes                                                                                                                                                                                  |
+| --------------------------------- | ------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fluxtube_playlist_items`         | `playlist_id` | `summary.playlist_items`         | Items in each playlist the run listed, after this run's inserts. YouTube caps a playlist at 5,000 items.                                                                               |
+| `fluxtube_tracked_rows`           | `playlist_id` | `summary.tracked_rows`           | D1 rows left for each playlist Pass 2 read, after this run's deletions. Roughly "videos added and not yet watched and removed".                                                        |
+| `fluxtube_unread_entries`         | `category`    | `summary.unread_entries`         | Unread entries listed in each mapped Miniflux category.                                                                                                                                |
+| `fluxtube_pass2_pending_removals` | —             | `summary.pass2_pending_removals` | Rows whose video has left the playlist but which are still in D1 after the run, because processing the removal failed. Zero when the user removed nothing, so it separates the two.    |
+| `fluxtube_pairs_skipped`          | —             | `summary.pairs_skipped`          | Mapping pairs (Pass 1) or tracked playlists (Pass 2) the run skipped: category not found, unread list failed, playlist list failed, D1 read failed. The run still counts as a success. |
+
+Cardinality: one `playlist_items` / `tracked_rows` series per playlist and one `unread_entries` series per mapped category, which stays small for any realistic configuration. A playlist that leaves the mapping keeps a `tracked_rows` series while D1 still holds rows for it.
+
 Dashboard-Worker-emitted (v1, Phase 8):
 
 | PromQL name                            | Notes                                                                                                                                          |
@@ -224,7 +236,7 @@ A failed OTLP push logs `otlp_push_failed` at warn level (via `console.warn` dir
 
 ### Cost
 
-Free tier: 10k active metrics / month, 14-day retention. FluxTube emits 11 metrics with a tiny label cardinality (`outcome` × 4 values, one `instance` per Worker). The per-run `run_id` lives on `target_info` only. Well within budget.
+Free tier: 10k active metrics / month, 14-day retention. FluxTube emits 16 metrics with a tiny label cardinality (`outcome` × 4 values, one series per playlist or category for the backlog gauges, one `instance` per Worker). The per-run `run_id` lives on `target_info` only. Well within budget.
 
 ### Deployment correlation
 
