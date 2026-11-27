@@ -24,6 +24,7 @@ import type { DashboardAuthEnv } from '../auth/require_auth';
 import { encrypt, decrypt, parseKeychain } from '../crypto';
 import type { Keychain } from '../crypto';
 import { ConfigRepo } from '../repos/config';
+import { logFor } from '../request_log';
 
 export interface YouTubeEnv extends DashboardAuthEnv {
   DB: D1Database;
@@ -74,8 +75,8 @@ export function attachYouTubeRoutes(app: Hono<{ Bindings: YouTubeEnv }>): void {
   //
   // Only a fixed reason code goes in the URL — never upstream text. The splash
   // page renders its own copy per code, so a crafted link can't put arbitrary
-  // words on a trusted page. Upstream detail is dropped here (not logged
-  // yet: the dashboard Worker has no logger — see #181).
+  // words on a trusted page. Upstream detail is dropped; the reason code is
+  // logged as `youtube.oauth.denied`.
   //   Unauthorized:         /login  (session cookie expired mid-flow)
   //
   // The dedicated /dashboard/oauth page renders the transient success or
@@ -85,37 +86,45 @@ export function attachYouTubeRoutes(app: Hono<{ Bindings: YouTubeEnv }>): void {
     const session = await requireAuth(c.req.raw, c.env);
     if (!session) return c.redirect('/login', 302);
 
+    const logger = logFor(c.req.raw);
+    const denied = (reason: string): Response => {
+      // Log the code only: a keychain error carries a parse message after
+      // the colon, which can quote key material.
+      logger.warn('youtube.oauth.denied', { reason: reason.split(':')[0] });
+      return c.redirect(`/dashboard/oauth?state=denied&reason=${reason}`, 302);
+    };
+
     const cfg = requireOAuthConfig(c.env);
-    if (!cfg.ok) return c.redirect(`/dashboard/oauth?state=denied&reason=${cfg.error}`, 302);
+    if (!cfg.ok) return denied(cfg.error);
 
     const url = new URL(c.req.raw.url);
     const errorParam = url.searchParams.get('error');
     if (errorParam) {
       const reason = errorParam === 'access_denied' ? 'access_denied' : 'oauth_error';
-      return c.redirect(`/dashboard/oauth?state=denied&reason=${reason}`, 302);
+      return denied(reason);
     }
 
     const code = url.searchParams.get('code');
     const state = url.searchParams.get('state');
     if (!code || !state) {
-      return c.redirect('/dashboard/oauth?state=denied&reason=missing_code_or_state', 302);
+      return denied('missing_code_or_state');
     }
 
     const stateOk = await verifyState(state, cfg.signingKey);
-    if (!stateOk) return c.redirect('/dashboard/oauth?state=denied&reason=invalid_state', 302);
+    if (!stateOk) return denied('invalid_state');
 
     const kc = loadKeychain(c.env);
-    if (!kc.ok) return c.redirect(`/dashboard/oauth?state=denied&reason=${kc.error}`, 302);
+    if (!kc.ok) return denied(kc.error);
 
     const tokens = await exchangeCode(code, cfg);
     if (!tokens.ok) {
-      return c.redirect('/dashboard/oauth?state=denied&reason=token_exchange_failed', 302);
+      return denied('token_exchange_failed');
     }
     if (!tokens.refreshToken) {
       // Google omits refresh_token when the user already granted this
       // scope + prompt=none. We always send prompt=consent above; if
       // it's still missing, something's off with the client config.
-      return c.redirect('/dashboard/oauth?state=denied&reason=no_refresh_token_returned', 302);
+      return denied('no_refresh_token_returned');
     }
 
     const encrypted = await encrypt(tokens.refreshToken, kc.keychain);
@@ -127,6 +136,7 @@ export function attachYouTubeRoutes(app: Hono<{ Bindings: YouTubeEnv }>): void {
       nowSec(),
     );
 
+    logger.info('youtube.oauth.connected');
     return c.redirect('/dashboard/oauth?state=connected', 302);
   });
 

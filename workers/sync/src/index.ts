@@ -48,6 +48,7 @@ function buildLokiSink(env: Env, runId: string): LogSink | undefined {
       apiToken: env.GRAFANA_LOKI_TOKEN,
       labels: {
         app: 'fluxtube',
+        service: 'sync',
         env: 'production',
         instance_id: env.INSTANCE_ID ?? 'unknown',
         run_id: runId,
