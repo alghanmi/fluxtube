@@ -454,7 +454,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Runs that reported a result in the trailing 24 h, per instance. The default */30 schedule produces 48 (the reference line); a shortfall is a run killed mid-invocation, a Cron Trigger that did not fire, or a failed metrics push. Adjust the line if your cron_schedule differs.",
+      "description": "Scheduled runs that reported a result in the trailing 24 h, per instance (manual POST /sync runs are not counted, so they cannot hide missed cron runs). The default */30 schedule produces 48 (the reference line); a shortfall is a run killed mid-invocation, a Cron Trigger that did not fire, or a failed metrics push. Adjust the line if your cron_schedule differs.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -527,7 +527,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (instance_id) (count_over_time(fluxtube_runs{instance_id=~\"$instance_id\"}[1d]))",
+          "expr": "sum by (instance_id) (count_over_time(fluxtube_runs{instance_id=~\"$instance_id\", trigger=\"scheduled\"}[1d]))",
           "legendFormat": "{{instance_id}}",
           "range": true,
           "refId": "A"
