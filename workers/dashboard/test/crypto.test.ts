@@ -86,6 +86,26 @@ describe('crypto: multi-key-version decryption', () => {
 });
 
 describe('parseKeychain', () => {
+  it('never echoes keychain material in its error message', () => {
+    const secret = 'c2VjcmV0LWtleS1tYXRlcmlhbC10aGF0LW11c3Qtbm90LWxlYWs';
+    const cases = [
+      // An unquoted value makes V8 quote ~10 characters of the input.
+      `{"current":1,"keys":{"1":${secret}}}`,
+      `{"current":1,"keys":{"1":"${secret}"} trailing`,
+      JSON.stringify({ current: 1, keys: { '1': `${secret}!!!` } }),
+    ];
+    for (const src of cases) {
+      let message = '';
+      try {
+        parseKeychain(src);
+      } catch (err) {
+        message = err instanceof Error ? err.message : String(err);
+      }
+      expect(message).toMatch(/^D1_KEYCHAIN: /);
+      expect(message).not.toContain(secret.slice(0, 8));
+    }
+  });
+
   it('parses a valid keychain', () => {
     const src = JSON.stringify({ current: 1, keys: { '1': KEY_1 } });
     const kc = parseKeychain(src);
