@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ConfigRepo } from '../../src/repos/config';
 import { resetV1Schema } from '../testdb';
