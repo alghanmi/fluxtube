@@ -992,7 +992,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "The release each Worker reported over the last 25 hours, and when it last reported it. Each row is one (instance, Worker, version). After a deploy, the sync Worker's new version appears within one cron period and the old row stops updating; the dashboard Worker reports once a night from its backup cron, so its row can lag a deploy by up to a day. Two versions with recent timestamps for one instance means the Workers have drifted apart. Source: fluxtube_build_info (value 1, labels service and version).",
+      "description": "The release each Worker reported over the last 25 hours, and when it last reported it. Each row is one (instance, Worker, version). After a deploy, the sync Worker's new version appears within one cron period and the old row stops updating; the dashboard Worker reports from its nightly backup cron and on the first request each new isolate serves (a deploy's health check included), so without traffic its row can lag a deploy by up to a day. Two versions with recent timestamps for one instance means the Workers have drifted apart. Source: fluxtube_build_info (value 1, labels service and version).",
       "fieldConfig": {
         "defaults": {
           "custom": {
