@@ -21,13 +21,13 @@ export interface MetricSample {
 
 export interface MetricsSink {
   push(sample: MetricSample): void;
-  flush(ctx: ExecutionContext): void;
+  flush(ctx: Pick<ExecutionContext, 'waitUntil'>): void;
 }
 
 export interface OtlpConfig {
   /**
    * Base URL of the Grafana Cloud OpenTelemetry gateway, e.g.
-   * `https://otlp-gateway-prod-us-east-0.grafana.net/otlp`. The sink
+   * `https://otlp-gateway-prod-<region>.grafana.net/otlp`. The sink
    * appends `/v1/metrics` if the URL doesn't already end with it, so
    * both forms work.
    */
@@ -72,7 +72,7 @@ export class OtlpMetricsSink implements MetricsSink {
     this.buffer.push(sample);
   }
 
-  flush(ctx: ExecutionContext): void {
+  flush(ctx: Pick<ExecutionContext, 'waitUntil'>): void {
     if (this.buffer.length === 0) return;
     const samples = this.buffer;
     this.buffer = [];
@@ -192,6 +192,28 @@ export function emitRunMetrics(
   push('fluxtube.quota.used', summary.quota_used);
   push('fluxtube.run.duration_seconds', summary.duration_ms / 1000);
   push('fluxtube.runs', 1, { outcome });
+}
+
+/**
+ * Push `fluxtube.build.info` = 1, labelled with the Worker (`service`) and
+ * the release it is running (`version`). `service.version` alone is a
+ * resource attribute, which lands on `target_info` rather than on a metric
+ * series, so it cannot be compared against `fluxtube_deploys{version}` or
+ * across Workers. This gauge can.
+ */
+export function emitBuildInfo(
+  sink: MetricsSink,
+  service: 'sync' | 'dashboard',
+  version: string,
+  ts: Date,
+  commonAttributes: Record<string, string>,
+): void {
+  sink.push({
+    name: 'fluxtube.build.info',
+    value: 1,
+    ts,
+    attributes: { ...commonAttributes, service, version },
+  });
 }
 
 /**

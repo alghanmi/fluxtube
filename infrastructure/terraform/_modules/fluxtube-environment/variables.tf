@@ -12,7 +12,7 @@ variable "cloudflare_account_id" {
 # is disambiguable.
 
 variable "instance_id" {
-  description = "Multi-instance identifier — becomes the prefix for every resource name (e.g. \"alghanmi\" → \"fluxtube-alghanmi-sync\")."
+  description = "Multi-instance identifier — becomes the prefix for every resource name (e.g. \"example\" → \"fluxtube-example-sync\")."
   type        = string
 
   validation {
@@ -63,9 +63,9 @@ variable "sync_log_level" {
 }
 
 variable "pass2_every_n_runs" {
-  description = "Scheduled sync runs include Pass 2 (removal detection) only on every Nth cron slot. 1 = every run. With the default */30 schedule, 4 means a video you remove is noticed within 2 hours and saves about three quarters of Pass 2's list quota. Needs a \"*/M * * * *\" cron_schedule; any other schedule runs Pass 2 every run. Manual POST /sync always runs Pass 2."
+  description = "Scheduled sync runs include Pass 2 (removal detection) only on every Nth cron slot. 1 = every run. The default 4, on the default */30 schedule, notices a video you remove within 2 hours and saves about three quarters of Pass 2's list quota. Needs a \"*/M * * * *\" cron_schedule; any other schedule runs Pass 2 every run. Manual POST /sync always runs Pass 2."
   type        = number
-  default     = 1
+  default     = 4
 
   validation {
     condition     = var.pass2_every_n_runs >= 1 && var.pass2_every_n_runs <= 48 && floor(var.pass2_every_n_runs) == var.pass2_every_n_runs
@@ -145,7 +145,7 @@ variable "backup_retention_days" {
 # ── Observability (unchanged from v0) ────────────────────────────────────────
 
 variable "grafana_loki_url" {
-  description = "Grafana Cloud Loki base URL (e.g. https://logs-prod-006.grafana.net). Empty disables log shipping."
+  description = "Grafana Cloud Loki base URL (e.g. https://logs-prod-<n>.grafana.net). Empty disables log shipping."
   type        = string
   default     = ""
 }

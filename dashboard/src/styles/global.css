@@ -650,8 +650,23 @@ button.danger:hover {
   color: var(--color-fg);
 }
 
+/* Touch and coarse-pointer devices have no hover to reveal the row
+   actions, so they stay visible there, at a 44×44 px touch target
+   (WCAG 2.5.5). Desktop keeps the hover / focus-within reveal above. */
+@media (hover: none), (pointer: coarse) {
+  .me-row-actions {
+    opacity: 1;
+  }
+  .me-row-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .me-row-caption {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   color: var(--color-fg-subtle);
   font-family: var(--font-mono);
@@ -660,10 +675,28 @@ button.danger:hover {
   letter-spacing: 0.1em;
 }
 
-.me-row-caption-tag {
-  padding: 1px var(--space-2);
-  border: 1px solid var(--color-line-strong);
+.me-row-shorts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--color-fg);
+  cursor: pointer;
+}
+
+.me-row-shorts input {
+  width: auto;
+  margin: 0;
+  cursor: pointer;
+}
+
+.me-row-shorts input:checked + span {
   color: var(--color-amber);
+}
+
+.me-row-shorts-hint {
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .me-row-inline-err {

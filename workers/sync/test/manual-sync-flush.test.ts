@@ -1,4 +1,4 @@
-import { env as testEnv } from 'cloudflare:test';
+import { env as testEnv } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Env } from '../src/types';
@@ -75,10 +75,17 @@ interface Pushed {
   otlpMetricNames: string[];
   /** One map per OTLP push: resource attribute key → string value. */
   otlpResources: Array<Record<string, string>>;
+  /** The `trigger` attribute of every pushed data point. */
+  otlpPointTriggers: Array<string | undefined>;
 }
 
 function stubNetwork(opts: { minifluxFails?: boolean } = {}): Pushed {
-  const pushed: Pushed = { lokiEvents: [], otlpMetricNames: [], otlpResources: [] };
+  const pushed: Pushed = {
+    lokiEvents: [],
+    otlpMetricNames: [],
+    otlpResources: [],
+    otlpPointTriggers: [],
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -98,7 +105,16 @@ function stubNetwork(opts: { minifluxFails?: boolean } = {}): Pushed {
         const body = JSON.parse(String(init?.body)) as {
           resourceMetrics: Array<{
             resource: { attributes: Array<{ key: string; value: { stringValue: string } }> };
-            scopeMetrics: Array<{ metrics: Array<{ name: string }> }>;
+            scopeMetrics: Array<{
+              metrics: Array<{
+                name: string;
+                gauge: {
+                  dataPoints: Array<{
+                    attributes: Array<{ key: string; value: { stringValue: string } }>;
+                  }>;
+                };
+              }>;
+            }>;
           }>;
         };
         for (const rm of body.resourceMetrics) {
@@ -106,7 +122,14 @@ function stubNetwork(opts: { minifluxFails?: boolean } = {}): Pushed {
             Object.fromEntries(rm.resource.attributes.map((a) => [a.key, a.value.stringValue])),
           );
           for (const sm of rm.scopeMetrics) {
-            for (const m of sm.metrics) pushed.otlpMetricNames.push(m.name);
+            for (const m of sm.metrics) {
+              pushed.otlpMetricNames.push(m.name);
+              for (const dp of m.gauge.dataPoints) {
+                pushed.otlpPointTriggers.push(
+                  dp.attributes.find((a) => a.key === 'trigger')?.value.stringValue,
+                );
+              }
+            }
           }
         }
         return new Response('{}', { status: 200 });
@@ -210,5 +233,23 @@ describe('OTLP series identity', () => {
     expect([...instanceIds]).toEqual(['fluxtube-test-sync']);
     const runIds = new Set(runResources.map((r) => r['run_id']));
     expect(runIds.size).toBe(2);
+  });
+
+  it('labels every point of a manual run trigger=manual, apart from scheduled runs', async () => {
+    const pushed = stubNetwork();
+    const ctx = collectingCtx();
+    const res = await worker.fetch(
+      new Request('https://sync.test/sync?wait=1', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      }),
+      envManaged(),
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    await ctx.drain();
+
+    expect(pushed.otlpPointTriggers.length).toBeGreaterThan(0);
+    expect(new Set(pushed.otlpPointTriggers)).toEqual(new Set(['manual']));
   });
 });

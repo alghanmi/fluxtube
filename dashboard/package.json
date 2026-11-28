@@ -19,14 +19,16 @@
   },
   "dependencies": {
     "@astrojs/check": "^0.9.12",
-    "@astrojs/preact": "^6.1.1",
+    "@astrojs/preact": "^6.1.6",
+    "@fontsource-variable/fraunces": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
     "@simplewebauthn/browser": "^14.0.0",
-    "astro": "^7.4.5",
+    "astro": "^7.4.13",
     "preact": "^11.1.1",
     "typescript": "^6.0.3"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",
-    "vitest": "~4.1.12"
+    "vitest": "~5.1.2"
   }
 }

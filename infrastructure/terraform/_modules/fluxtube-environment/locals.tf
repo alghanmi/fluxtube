@@ -6,13 +6,13 @@ locals {
   # by supplying different `instance_id` values from different Terraform
   # states. Naming shape:
   #
-  #   instance_id = "alghanmi"
-  #     → prefix                = "fluxtube-alghanmi"
-  #     → sync worker           = "fluxtube-alghanmi-sync"
-  #     → dashboard worker      = "fluxtube-alghanmi-dashboard"
-  #     → d1 database           = "fluxtube-alghanmi"
-  #     → r2 backup bucket      = "fluxtube-alghanmi-backups"
-  #     → pages project         = "fluxtube-alghanmi-dashboard"
+  #   instance_id = "example"
+  #     → prefix                = "fluxtube-example"
+  #     → sync worker           = "fluxtube-example-sync"
+  #     → dashboard worker      = "fluxtube-example-dashboard"
+  #     → d1 database           = "fluxtube-example"
+  #     → r2 backup bucket      = "fluxtube-example-backups"
+  #     → pages project         = "fluxtube-example-dashboard"
   prefix                = format("fluxtube-%s", var.instance_id)
   sync_worker_name      = format("%s-sync", local.prefix)
   dashboard_worker_name = format("%s-dashboard", local.prefix)

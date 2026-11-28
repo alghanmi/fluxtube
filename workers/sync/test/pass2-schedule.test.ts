@@ -1,4 +1,4 @@
-import { env as testEnv } from 'cloudflare:test';
+import { env as testEnv } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { QueueState } from '../src/state';
@@ -102,9 +102,36 @@ function controllerAt(scheduledTime: number): ScheduledController {
 }
 
 describe('PASS2_EVERY_N_RUNS', () => {
-  it('unset: every scheduled run includes Pass 2', async () => {
+  it('unset: a scheduled run off the 2-hour slot skips Pass 2 (default N = 4)', async () => {
     const marked = stubNetwork();
     await worker.scheduled(controllerAt(MIDNIGHT + HALF_HOUR), envWith(undefined), ctx());
+    expect(marked).toEqual([]);
+    expect(await new QueueState(db).exists(100, 'PLa')).toBe(true);
+  });
+
+  it('unset: a scheduled run on the 2-hour slot runs Pass 2', async () => {
+    const marked = stubNetwork();
+    await worker.scheduled(controllerAt(MIDNIGHT + 4 * HALF_HOUR), envWith(undefined), ctx());
+    expect(marked).toEqual([100]);
+  });
+
+  it('N = 1: every scheduled run includes Pass 2', async () => {
+    const marked = stubNetwork();
+    await worker.scheduled(controllerAt(MIDNIGHT + HALF_HOUR), envWith('1'), ctx());
+    expect(marked).toEqual([100]);
+  });
+
+  it('unset: manual POST /sync?wait=1 always runs Pass 2', async () => {
+    const marked = stubNetwork();
+    const res = await worker.fetch(
+      new Request('https://sync.test/sync?wait=1', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TRIGGER}` },
+      }),
+      envWith(undefined),
+      ctx(),
+    );
+    expect(res.status).toBe(200);
     expect(marked).toEqual([100]);
   });
 

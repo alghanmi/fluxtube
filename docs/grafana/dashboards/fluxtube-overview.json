@@ -42,7 +42,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Number of FluxTube runs broken down by outcome (success / fatal_invalid_grant / fatal_quota_exhausted / fatal_other). Each run pushes one fluxtube_runs sample; this stacks the sum over the panel's window.",
+      "description": "Number of FluxTube runs broken down by outcome (success / fatal_config / fatal_invalid_grant / fatal_quota_exhausted / fatal_other). fatal_config is a run that could not load its runtime config. Each run pushes one fluxtube_runs sample; this stacks the sum over the panel's window.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -454,7 +454,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Runs that reported a result in the trailing 24 h, per instance. The default */30 schedule produces 48 (the reference line); a shortfall is a run killed mid-invocation, a Cron Trigger that did not fire, or a failed metrics push. Adjust the line if your cron_schedule differs.",
+      "description": "Scheduled runs that reported a result in the trailing 24 h, per instance (manual POST /sync runs are not counted, so they cannot hide missed cron runs). The default */30 schedule produces 48 (the reference line); a shortfall is a run killed mid-invocation, a Cron Trigger that did not fire, or a failed metrics push. Adjust the line if your cron_schedule differs.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -527,7 +527,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (instance_id) (count_over_time(fluxtube_runs{instance_id=~\"$instance_id\"}[1d]))",
+          "expr": "sum by (instance_id) (count_over_time(fluxtube_runs{instance_id=~\"$instance_id\", trigger=\"scheduled\"}[1d]))",
           "legendFormat": "{{instance_id}}",
           "range": true,
           "refId": "A"
@@ -542,7 +542,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Items in each mapped playlist after each run. YouTube refuses inserts past 5,000 items (red line); the playlist-near-limit rule warns above 4,500.",
+      "description": "Items in each mapped playlist, as last listed. YouTube refuses inserts past 5,000 items (red line); the playlist-near-limit rule warns above 4,500. Reported only by runs that list the playlist (every Pass 2 run, which by default is every 4th scheduled run, and Pass 1 runs with an untracked entry), so the panel shows the latest value in a 3-hour window; widen it if PASS2_EVERY_N_RUNS × the cron interval exceeds 3 h.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -619,7 +619,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (instance_id, playlist_id) (max_over_time(fluxtube_playlist_items{instance_id=~\"$instance_id\"}[$__interval]))",
+          "expr": "max by (instance_id, playlist_id) (last_over_time(fluxtube_playlist_items{instance_id=~\"$instance_id\"}[3h]))",
           "legendFormat": "{{instance_id}} {{playlist_id}}",
           "range": true,
           "refId": "A"
@@ -729,7 +729,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "D1 rows per playlist after each run: videos added and not yet watched and removed.",
+      "description": "D1 rows per playlist after the latest Pass 2 run: videos added and not yet watched and removed. Reported only by runs that ran Pass 2 (by default every 4th scheduled run, PASS2_EVERY_N_RUNS), so the panel shows the latest value in a 3-hour window; widen it if PASS2_EVERY_N_RUNS × the cron interval exceeds 3 h.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -798,7 +798,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (instance_id, playlist_id) (max_over_time(fluxtube_tracked_rows{instance_id=~\"$instance_id\"}[$__interval]))",
+          "expr": "max by (instance_id, playlist_id) (last_over_time(fluxtube_tracked_rows{instance_id=~\"$instance_id\"}[3h]))",
           "legendFormat": "{{instance_id}} {{playlist_id}}",
           "range": true,
           "refId": "A"
@@ -813,7 +813,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Pending removals: videos the user removed whose D1 row Pass 2 could not clean up (the pass2-pending-removals rule). Skipped pairs: mapping pairs or tracked playlists a run skipped while still reporting success (the pairs-skipped rule). Both should be 0.",
+      "description": "Pending removals: videos the user removed whose D1 row Pass 2 could not clean up (the pass2-pending-removals rule), as of the latest Pass 2 run in a 3-hour window: only runs that ran Pass 2 report it (by default every 4th scheduled run, PASS2_EVERY_N_RUNS). Skipped pairs: mapping pairs or tracked playlists a run skipped while still reporting success (the pairs-skipped rule). Both should be 0.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -882,7 +882,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (instance_id) (max_over_time(fluxtube_pass2_pending_removals{instance_id=~\"$instance_id\"}[$__interval]))",
+          "expr": "max by (instance_id) (last_over_time(fluxtube_pass2_pending_removals{instance_id=~\"$instance_id\"}[3h]))",
           "legendFormat": "{{instance_id}} pending removals",
           "range": true,
           "refId": "A"
@@ -986,6 +986,108 @@
       "title": "Log volume per day",
       "type": "timeseries",
       "interval": "1h"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "The release each Worker reported over the last 25 hours, and when it last reported it. Each row is one (instance, Worker, version). After a deploy, the sync Worker's new version appears within one cron period and the old row stops updating; the dashboard Worker reports from its nightly backup cron and on the first request each new isolate serves (a deploy's health check included), so without traffic its row can lag a deploy by up to a day. Two versions with recent timestamps for one instance means the Workers have drifted apart. Source: fluxtube_build_info (value 1, labels service and version).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last reported"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      },
+      "id": 12,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": ["sum"],
+          "countRows": false,
+          "fields": ""
+        },
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Last reported",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "1000 * max by (instance_id, service, version) (max_over_time(timestamp(fluxtube_build_info{instance_id=~\"$instance_id\"})[25h:5m]))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Reported versions",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "instance_id": 0,
+              "service": 1,
+              "version": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "instance_id": "Instance",
+              "service": "Worker",
+              "version": "Version",
+              "Value": "Last reported"
+            }
+          }
+        }
+      ],
+      "type": "table"
     }
   ],
   "refresh": "30s",

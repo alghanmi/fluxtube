@@ -1,5 +1,11 @@
 import { extractVideo } from './config';
-import { FatalError, MinifluxEntryNotFoundError, VideoUnavailableError } from './types';
+import {
+  FatalError,
+  MinifluxEntryNotFoundError,
+  PlaylistFullError,
+  PlaylistListError,
+  VideoUnavailableError,
+} from './types';
 import type { CategoryPlaylistMapping, PlaylistItemRef } from './types';
 import type { MinifluxClient } from './miniflux';
 import type { YouTubeClient } from './youtube';
@@ -32,9 +38,16 @@ export interface RunSummary {
   /**
    * Mapped pairs Pass 1 skipped entirely this run (category missing in
    * Miniflux, unread listing failed, or the playlist listing failed), plus
-   * tracked playlists Pass 2 skipped (listing or D1 read failed).
+   * tracked playlists Pass 2 skipped (listing or D1 read failed), plus pairs
+   * whose playlist YouTube reported full.
    */
   pairs_skipped: number;
+  /**
+   * Distinct playlists YouTube refused an insert into because they hold the
+   * maximum number of items. Their pairs stop inserting for the rest of the
+   * run and their entries stay unread.
+   */
+  playlist_full: number;
   /**
    * Unread entries whose URL is not a YouTube video. Left unread (the user
    * may want to read them in Miniflux), so the same entries are counted
@@ -76,6 +89,7 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
     entry_errors: 0,
     removal_errors: 0,
     pairs_skipped: 0,
+    playlist_full: 0,
     skipped_not_youtube: 0,
     playlist_lists_skipped: 0,
     pass2_ran: false,
@@ -85,7 +99,8 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
 export interface RunOptions {
   /**
    * Whether this run includes Pass 2 (removal detection). Default true.
-   * Scheduled runs set it from `PASS2_EVERY_N_RUNS`; manual runs never do.
+   * Scheduled runs set it from `PASS2_EVERY_N_RUNS`; manual runs leave the
+   * default, so they always run Pass 2.
    */
   runPass2?: boolean;
 }
@@ -147,8 +162,20 @@ export async function runSync(
     return ids;
   }
 
+  // Playlists YouTube reported full this run. No insert into them can
+  // succeed, so later pairs mapped to the same playlist are skipped too.
+  const fullPlaylists = new Set<string>();
+
   // ── Pass 1: add new videos ────────────────────────────────────────────────
   for (const pair of mapping) {
+    if (fullPlaylists.has(pair.playlistId)) {
+      logger.debug('pair_skipped_playlist_full', {
+        category: pair.category,
+        playlist_id: pair.playlistId,
+      });
+      counts.pairs_skipped++;
+      continue;
+    }
     const categoryId = categoryIdByName.get(pair.category);
     if (categoryId === undefined) {
       logger.warn('miniflux_category_not_found', {
@@ -219,6 +246,7 @@ export async function runSync(
       logger.error('youtube_list_playlist_failed', {
         playlist_id: pair.playlistId,
         phase: 'pass1',
+        ...(err instanceof PlaylistListError ? { status: err.status } : {}),
         error: errMsg(err),
       });
       counts.pairs_skipped++;
@@ -330,6 +358,22 @@ export async function runSync(
           playlist_item_id: item.playlistItemId,
         });
       } catch (err) {
+        if (err instanceof PlaylistFullError) {
+          // About the playlist, not the video: leave this and every remaining
+          // entry of the pair unread, and retry on a later run once the user
+          // has made room.
+          fullPlaylists.add(pair.playlistId);
+          counts.playlist_full++;
+          counts.pairs_skipped++;
+          logger.error('playlist_full', {
+            playlist_id: pair.playlistId,
+            category: pair.category,
+            entry_id: entry.id,
+            video_id: videoId,
+            hint: "The playlist holds YouTube's maximum number of items. Remove watched videos to make room; entries stay unread until then.",
+          });
+          break;
+        }
         if (err instanceof VideoUnavailableError) {
           try {
             await miniflux.markRead([entry.id]);
@@ -379,23 +423,29 @@ export async function runSync(
       // come from operator-configured mappings and a 404 means a real
       // config error — Pass 2's playlist set can include stale rows from a
       // previous config (e.g. a v0-era playlist that got removed from
-      // the mapping without deleting its queue rows). A 404 on such a
-      // playlist should log + skip, not abort the whole run.
+      // the mapping without deleting its queue rows). A failed listing
+      // skips this playlist, not the whole run.
+      //
+      // Only a 404 says the playlist is gone. A 5xx, 429 or non-quota 403
+      // is transient or about access: the rows must stay, so it is logged
+      // as a plain listing failure without the clean-up hint.
       //
       // Other quota / auth Fatal reasons still propagate — those aren't
       // per-playlist.
-      if (err instanceof FatalError && err.reason === 'playlist_list_failed') {
+      if (err instanceof PlaylistListError && err.status === 404) {
         logger.warn('pass2_playlist_missing', {
           playlist_id: playlistId,
-          hint: 'Playlist returned 404 — deleted or from a prior config. Consider cleaning the D1 queue rows for this playlist.',
+          status: err.status,
+          hint: 'Playlist returned 404: deleted, or left over from a prior config. If it is gone for good, clean the D1 queue rows for this playlist.',
         });
         counts.pairs_skipped++;
         continue;
       }
-      if (err instanceof FatalError) throw err;
+      if (err instanceof FatalError && err.reason !== 'playlist_list_failed') throw err;
       logger.error('youtube_list_playlist_failed', {
         playlist_id: playlistId,
         phase: 'pass2',
+        ...(err instanceof PlaylistListError ? { status: err.status } : {}),
         error: errMsg(err),
       });
       counts.pairs_skipped++;

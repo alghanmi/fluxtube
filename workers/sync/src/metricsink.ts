@@ -27,7 +27,7 @@ export interface MetricsSink {
 export interface OtlpConfig {
   /**
    * Base URL of the Grafana Cloud OpenTelemetry gateway, e.g.
-   * `https://otlp-gateway-prod-us-east-0.grafana.net/otlp`. The sink
+   * `https://otlp-gateway-prod-<region>.grafana.net/otlp`. The sink
    * appends `/v1/metrics` if the URL doesn't already end with it, so
    * both forms work.
    */
@@ -167,6 +167,14 @@ export function buildOtlpPayload(
 }
 
 /**
+ * Values of the `outcome` label on `fluxtube.runs`. `fatal_config` is a
+ * run that could not load its runtime config, so it never reached
+ * `runSync`; the other `fatal_*` values are a `runSync` that threw.
+ */
+export type RunOutcome =
+  'success' | 'fatal_config' | 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other';
+
+/**
  * Push the gauge samples that summarise one `runSync` invocation onto
  * the sink: 11 fixed gauges, plus the backlog gauges when the summary
  * carries them (one `fluxtube.playlist.items` / `fluxtube.tracked.rows`
@@ -174,11 +182,17 @@ export function buildOtlpPayload(
  * the `fluxtube.pass2.pending_removals` / `fluxtube.pairs.skipped`
  * scalars). All samples share the same timestamp so they line up on the
  * dashboard's time axis. `outcome` labels the `fluxtube.runs` gauge.
+ *
+ * `fluxtube.tracked.rows` and `fluxtube.pass2.pending_removals` measure
+ * what Pass 2 found, so they are left out of a run that skipped Pass 2
+ * (`pass2_ran: false`, see `PASS2_EVERY_N_RUNS`): a 0 there would read as
+ * "nothing pending" when nothing was checked. Rules and panels over them
+ * use a window longer than the Pass 2 interval.
  */
 export function emitRunMetrics(
   sink: MetricsSink,
   summary: RunMetricsInput,
-  outcome: 'success' | 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other',
+  outcome: RunOutcome,
   ts: Date,
   commonAttributes?: Record<string, string>,
 ): void {
@@ -210,18 +224,43 @@ export function emitRunMetrics(
   for (const [playlistId, n] of Object.entries(summary.playlist_items ?? {})) {
     push('fluxtube.playlist.items', n, { playlist_id: playlistId });
   }
-  for (const [playlistId, n] of Object.entries(summary.tracked_rows ?? {})) {
-    push('fluxtube.tracked.rows', n, { playlist_id: playlistId });
+  const pass2Ran = summary.pass2_ran !== false;
+  if (pass2Ran) {
+    for (const [playlistId, n] of Object.entries(summary.tracked_rows ?? {})) {
+      push('fluxtube.tracked.rows', n, { playlist_id: playlistId });
+    }
   }
   for (const [category, n] of Object.entries(summary.unread_entries ?? {})) {
     push('fluxtube.unread.entries', n, { category });
   }
-  if (summary.pass2_pending_removals !== undefined) {
+  if (pass2Ran && summary.pass2_pending_removals !== undefined) {
     push('fluxtube.pass2.pending_removals', summary.pass2_pending_removals);
   }
   if (summary.pairs_skipped !== undefined) {
     push('fluxtube.pairs.skipped', summary.pairs_skipped);
   }
+}
+
+/**
+ * Push `fluxtube.build.info` = 1, labelled with the Worker (`service`) and
+ * the release it is running (`version`). `service.version` alone is a
+ * resource attribute, which lands on `target_info` rather than on a metric
+ * series, so it cannot be compared against `fluxtube_deploys{version}` or
+ * across Workers. This gauge can.
+ */
+export function emitBuildInfo(
+  sink: MetricsSink,
+  service: 'sync' | 'dashboard',
+  version: string,
+  ts: Date,
+  commonAttributes: Record<string, string>,
+): void {
+  sink.push({
+    name: 'fluxtube.build.info',
+    value: 1,
+    ts,
+    attributes: { ...commonAttributes, service, version },
+  });
 }
 
 /**
@@ -247,6 +286,11 @@ export interface RunMetricsInput {
   unread_entries?: Record<string, number>;
   pass2_pending_removals?: number;
   pairs_skipped?: number;
+  /**
+   * False when the run left out Pass 2. Omitted means it ran, for callers
+   * without the field.
+   */
+  pass2_ran?: boolean;
 }
 
 function toAttributes(attrs: Record<string, string> | undefined): OtlpAttribute[] {

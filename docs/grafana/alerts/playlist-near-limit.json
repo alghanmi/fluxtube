@@ -8,12 +8,12 @@
       "datasourceUid": "${DS_PROMETHEUS}",
       "queryType": "",
       "relativeTimeRange": {
-        "from": 3600,
+        "from": 10800,
         "to": 0
       },
       "model": {
         "refId": "A",
-        "expr": "max by (instance_id, playlist_id) (max_over_time(fluxtube_playlist_items[1h]))",
+        "expr": "max by (instance_id, playlist_id) (max_over_time(fluxtube_playlist_items[3h]))",
         "instant": true
       }
     },
@@ -37,7 +37,7 @@
   "for": "1h",
   "annotations": {
     "summary": "Playlist {{ $labels.playlist_id }} holds more than 4,500 items.",
-    "description": "YouTube caps a playlist at 5,000 items. Once a mapped playlist is full, `playlistItems.insert` for it is refused (HTTP 403, reason `playlistContainsMaximumNumberOfVideos`) and new entries in its category stop reaching it; check the Pass 1 lines for that playlist in Loki: `{app=\"fluxtube\"} |= \"<playlist_id>\"`. A large playlist also costs one list call per 50 items on every run, about 100 quota units per run at 5,000. Watch and remove videos from the playlist, or map the category to a new playlist."
+    "description": "YouTube caps a playlist at 5,000 items. Once a mapped playlist is full, `playlistItems.insert` for it is refused (HTTP 403, reason `playlistContainsMaximumNumberOfVideos`): the run logs `playlist_full`, stops inserting into that playlist and counts the pair as skipped, and new entries in its category stay unread in Miniflux until there is room. Check Loki: `{app=\"fluxtube\"} |= \"playlist_full\"`. A large playlist also costs one list call per 50 items on every run, about 100 quota units per run at 5,000. Watch and remove videos from the playlist, or map the category to a new playlist. `fluxtube_playlist_items` is reported only by runs that list the playlist: every run that includes Pass 2 (every Nth scheduled run, `PASS2_EVERY_N_RUNS`, default 4: every 2 hours on `*/30`), and a Pass 1 run with an untracked entry for it. The 3-hour window always holds one Pass 2 run at the default, so the `for: 1h` timer is not reset by quiet runs; if you raise N, widen the window past N × the cron interval."
   },
   "labels": {
     "app": "fluxtube",

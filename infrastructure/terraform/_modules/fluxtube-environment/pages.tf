@@ -2,7 +2,7 @@
 #
 # Naming shape matches the resource-name prefix pattern:
 #
-#   instance_id = "alghanmi" → project name = "fluxtube-alghanmi-dashboard"
+#   instance_id = "example" → project name = "fluxtube-example-dashboard"
 #
 # The Pages project serves the static Astro build from
 # `dashboard/dist/`. All `/api/*` requests are forwarded to the dashboard

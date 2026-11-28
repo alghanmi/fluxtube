@@ -13,8 +13,9 @@ export interface Env {
   HEARTBEAT_URL_AUTH?: string;
   HEARTBEAT_URL_QUOTA?: string;
   // Optional: scheduled runs include Pass 2 (removal detection) only on
-  // every Nth cron slot. Unset, empty or invalid = 1 (every run). Manual
-  // POST /sync always runs Pass 2. See src/schedule.ts.
+  // every Nth cron slot. Unset, empty or invalid = 4 (every 2 h on */30);
+  // "1" = every run. Manual POST /sync always runs Pass 2. See
+  // src/schedule.ts.
   PASS2_EVERY_N_RUNS?: string;
 
   MINIFLUX_API_TOKEN: string;
@@ -103,8 +104,10 @@ export interface QueueRow {
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 /**
- * Thrown when a YouTube `playlistItems.insert` indicates the video is
- * private, deleted, region-blocked, or otherwise terminally unavailable.
+ * Thrown when a YouTube `playlistItems.insert` failure reason concerns the
+ * video itself (`videoNotFound`, `forbidden`): private, deleted,
+ * region-blocked, or otherwise terminally unavailable. See the table in
+ * youtube.ts.
  * The sync loop swallows this and marks the Miniflux entry read.
  */
 export class VideoUnavailableError extends Error {
@@ -114,6 +117,23 @@ export class VideoUnavailableError extends Error {
   ) {
     super(message);
     this.name = 'VideoUnavailableError';
+  }
+}
+
+/**
+ * Thrown when `playlistItems.insert` is refused because the playlist already
+ * holds YouTube's maximum number of items
+ * (`playlistContainsMaximumNumberOfVideos`). Says nothing about the video:
+ * the sync loop stops inserting into that playlist for the rest of the run
+ * and leaves the entries unread.
+ */
+export class PlaylistFullError extends Error {
+  constructor(
+    public readonly playlistId: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PlaylistFullError';
   }
 }
 
@@ -140,5 +160,24 @@ export class FatalError extends Error {
   ) {
     super(message ?? reason);
     this.name = 'FatalError';
+  }
+}
+
+/**
+ * `playlistItems.list` failed for one playlist after its retry: 404 (the
+ * playlist is gone), a 5xx, a 429 or a 403 without a quota reason. A
+ * `FatalError` with reason `playlist_list_failed`, so existing reason checks
+ * keep working; callers skip the playlist rather than abort the run. `status`
+ * is the HTTP status, so a caller can tell a deleted playlist (404) from a
+ * transient failure.
+ */
+export class PlaylistListError extends FatalError {
+  constructor(
+    public readonly playlistId: string,
+    public readonly status: number,
+    message: string,
+  ) {
+    super('playlist_list_failed', message);
+    this.name = 'PlaylistListError';
   }
 }

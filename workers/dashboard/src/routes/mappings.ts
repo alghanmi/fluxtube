@@ -22,6 +22,7 @@ import { MappingHistoryRepo } from '../repos/mapping_history';
 import { MappingsRepo } from '../repos/mappings';
 import type { MappingInsert } from '../repos/mappings';
 import { MinifluxInstancesRepo } from '../repos/miniflux_instances';
+import { logFor } from '../request_log';
 
 export interface MappingsEnv extends DashboardAuthEnv {
   DB: D1Database;
@@ -94,6 +95,7 @@ export function attachMappingsRoutes(app: Hono<{ Bindings: MappingsEnv }>): void
       statements.push(...mappingsRepo.replaceForInstanceStatements(instanceId, forInstance));
     }
     await c.env.DB.batch(statements);
+    logFor(c.req.raw).info('mappings.save', { mappings: parsed.mappings.length });
 
     return c.json({ instances: await currentGrouped(c.env.DB) });
   });
@@ -162,6 +164,10 @@ export function attachMappingsRoutes(app: Hono<{ Bindings: MappingsEnv }>): void
       );
     }
     await c.env.DB.batch(statements);
+    logFor(c.req.raw).info('mappings.restore', {
+      history_id: id,
+      skipped_mappings: skipped.reduce((n, s) => n + s.count, 0),
+    });
 
     return c.json({
       instances: await currentGrouped(c.env.DB),

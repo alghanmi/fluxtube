@@ -1,5 +1,10 @@
 ---
+import '../styles/fonts.css';
 import '../styles/global.css';
+// Body text is Plex Mono 400 on every page; preloading it lets the fetch
+// start before the stylesheet is parsed. Same file, same hashed URL, as
+// the @font-face in fonts.css.
+import plexMono400 from '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2?url';
 
 interface Props {
   title: string;
@@ -38,14 +43,10 @@ const ogImageUrl = ogImage ? new URL(ogImage, Astro.site).toString() : undefined
     <meta name="referrer" content="strict-origin-when-cross-origin" />
 
     {/* Type — Fraunces (display, variable axes) + IBM Plex Mono (dominant
-        body face). Matches the forklabs umbrella's vocabulary so the
-        family resemblance carries across subdomains. */}
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,300..600,0..100,0..1&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
-    />
+        body face), self-hosted from src/styles/fonts.css. Matches the
+        forklabs umbrella's vocabulary so the family resemblance carries
+        across subdomains. */}
+    <link rel="preload" href={plexMono400} as="font" type="font/woff2" crossorigin />
   </head>
   <body>
     <slot />
