@@ -121,6 +121,8 @@ describe('scheduled: config-load failure', () => {
     expect(runs[0]?.value).toBe(1);
     expect(runs[0]?.attributes['outcome']).toBe('fatal_config');
     expect(runs[0]?.attributes['instance_id']).toBe('test');
+    // Counted by the missed-runs rule as a run that happened.
+    expect(runs[0]?.attributes['trigger']).toBe('scheduled');
   });
 
   it('reports the running release as fluxtube.build.info', async () => {
@@ -136,6 +138,7 @@ describe('scheduled: config-load failure', () => {
     expect(info[0]?.attributes).toEqual({
       instance_id: 'test',
       service: 'sync',
+      trigger: 'scheduled',
       version: '0.0.0-dev',
     });
   });
