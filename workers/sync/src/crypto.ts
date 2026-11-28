@@ -52,10 +52,10 @@ export function parseKeychain(source: string): Keychain {
   try {
     raw = JSON.parse(source);
   } catch (err) {
-    throw new Error(
-      `D1_KEYCHAIN: not valid JSON — ${err instanceof Error ? err.message : String(err)}`,
-      { cause: err },
-    );
+    // Never put the parser's message in ours: V8 quotes the offending input,
+    // which is the keychain itself. The detail stays on `cause`, which is not
+    // serialised into API responses, redirects or log lines.
+    throw new Error('D1_KEYCHAIN: not valid JSON', { cause: err });
   }
   if (raw === null || typeof raw !== 'object') {
     throw new Error('D1_KEYCHAIN: expected an object, got ' + typeof raw);
@@ -82,12 +82,8 @@ export function parseKeychain(source: string): Keychain {
     try {
       bytes = base64Decode(b64);
     } catch (err) {
-      throw new Error(
-        `D1_KEYCHAIN: key version ${ver} not valid base64 — ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-        { cause: err },
-      );
+      // As above: keep the decoder's message (which may echo key material) on `cause` only.
+      throw new Error(`D1_KEYCHAIN: key version ${ver} not valid base64`, { cause: err });
     }
     if (bytes.byteLength !== KEY_LENGTH_BYTES) {
       throw new Error(
