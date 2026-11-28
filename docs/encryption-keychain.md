@@ -41,6 +41,11 @@ that file lists.
    - `500 { error: "rotation_incomplete", failed: [...] }`: **nothing was
      written.** Each listed row names the key version it needs. Put that
      version back in the keychain, push again, and re-run.
+   - `500 { error: "keychain_not_configured" }` or
+     `500 { error: "keychain_invalid: …" }`: the dashboard Worker's
+     `D1_KEYCHAIN` is missing or does not parse. The message names the
+     problem (bad JSON, a `current` version not in `keys`, a key that is not
+     32 bytes) and never quotes key material. Nothing was written.
 
    Rotation is idempotent. After a success, running it again returns
    `rotated: 0`, and that is your confirmation.

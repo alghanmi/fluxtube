@@ -68,13 +68,14 @@ Two sequential passes per run. The split is intentional — Pass 1 only adds, Pa
 
 For each `(category, playlist, skip_shorts?)` in the mapping:
 
-1. Resolve category name → ID via Miniflux's `/v1/categories`.
-2. Fetch unread entries in that category, paginated 100 at a time, **oldest first** so playlist order is chronological.
-3. Fetch current YouTube playlist contents (once per unique `playlist_id` per run, cached). A 5xx page is retried once after a short wait. If the listing still fails (5xx, or a transient 404), log `youtube_list_playlist_failed` with `phase: "pass1"`, count the pair in `pairs_skipped` and move on to the next pair; the next run retries it. Quota and auth failures still abort the run.
-4. For each entry, parse the URL with `extractVideo(url)` → `{ videoId, isShort } | null`:
-   - If parse fails → count it in the run summary's `skipped_not_youtube`, log `not_a_youtube_url` at **debug** and continue (channel pages, malformed links, etc.). The entry is not marked read (it may be a post you want to read in Miniflux), so it is counted again on every run; `GET /audit` lists these entries per pair.
+1. Resolve category name → ID via Miniflux's `/v1/categories` (once per run). A category that is not found logs `miniflux_category_not_found` and skips the pair (`pairs_skipped`).
+2. Fetch unread entries in that category, paginated 100 at a time, **oldest first** so playlist order is chronological. A failed listing logs `miniflux_list_unread_failed` and skips the pair.
+3. Load the playlist's tracked entry ids from D1 into an in-memory set: one query per unique `playlist_id` per run, cached and kept current as this run inserts rows. A failed read logs `state_tracked_ids_failed` and skips the pair.
+4. Fetch current YouTube playlist contents **only if some unread entry needs it**: an entry that is not tracked, is a YouTube URL, and is not a Short the pair drops. Otherwise nothing could be added or backfilled, so the listing is skipped (logged `playlist_list_skipped` at debug, counted in `playlist_lists_skipped`). A listing is cached per unique `playlist_id` per run and shared with Pass 2. A 5xx page is retried once after a short wait. If the listing still fails (5xx, 429, a 403 without a quota reason, or a transient 404), log `youtube_list_playlist_failed` with `phase: "pass1"`, count the pair in `pairs_skipped` and move on to the next pair; the next run retries it. Quota and auth failures still abort the run.
+5. For each entry, parse the URL with `extractVideo(url)` → `{ videoId, isShort } | null`:
+   - If parse fails → count it in the run summary's `skipped_not_youtube`, log `not_a_youtube_url` at **debug** and continue (channel pages, malformed links, etc.). The entry is not marked read (it may be a post you want to read in Miniflux), so it is counted again on every run; `GET /audit` reports the count per pair.
    - If `pair.skipShorts && isShort` → `miniflux.markRead([entry.id])`, log `skipped_short`, continue.
-   - If the entry is already tracked for this playlist → log `skipped_tracked`, continue. _(Checked in memory against the playlist's tracked entry ids, loaded with one D1 query per unique playlist per run, so lookups do not grow with the unwatched backlog.)_
+   - If the entry is already tracked for this playlist → log `skipped_tracked` (debug), continue. _(Checked in memory against the set from step 3, so lookups do not grow with the unwatched backlog.)_
    - If `videoId` is already in the playlist → backfill the D1 row using the real `playlistItemId` from the `playlistItems.list` response, log `tracked_existing_in_playlist`, continue. _(Handles the user adding videos manually and prior-run D1 rows that were lost.)_
    - Otherwise: `youtube.insertPlaylistItem(playlist_id, videoId)`, then `state.insert(...)`, log `added`. **Push the new item into the cached playlist list** so Pass 2 doesn't immediately think it's missing.
 
@@ -91,10 +92,10 @@ An insert failure is classified by `error.errors[0].reason`, never by the status
 
 ### Pass 2 — detect removals across all tracked playlists
 
-On scheduled runs, only when `PASS2_EVERY_N_RUNS` says this run is due (see [YouTube API quota budget](#youtube-api-quota-budget)); otherwise the run logs `pass2_skipped`. For each distinct `playlist_id` in D1:
+On scheduled runs, only when `PASS2_EVERY_N_RUNS` says this run is due (see [YouTube API quota budget](#youtube-api-quota-budget)); otherwise the run logs `pass2_skipped`. A manual `POST /sync` always runs it. For each distinct `playlist_id` in D1:
 
-1. Fetch the playlist's current videos.
-2. Load all tracked rows for that playlist.
+1. Fetch the playlist's current videos (from this run's cache when Pass 1 already listed it). A 404 logs `pass2_playlist_missing` (the playlist is deleted, or left over from an earlier mapping); any other non-fatal listing failure logs `youtube_list_playlist_failed` with `phase: "pass2"`. Either way the playlist is skipped (`pairs_skipped`) and its rows stay.
+2. Load all tracked rows for that playlist. A failed read logs `state_rows_for_playlist_failed` and skips the playlist.
 3. For each tracked row whose `youtubeVideoId` is **not** in the current playlist (the user removed it):
    - Determine if this is the entry's last tracking row via `state.hasOtherRowsForEntry(entry_id, playlist_id)`.
    - If yes → `miniflux.markRead([entry_id])` **first**, then `state.delete(entry_id, playlist_id)`.
@@ -136,7 +137,7 @@ CREATE INDEX idx_queue_playlist ON queue(youtube_playlist_id);
 
 Every external write is safe to retry:
 
-- Before `youtube.insertPlaylistItem` we check D1 (`state.exists`) and the cached playlist contents. So a re-run with the same input doesn't add duplicates.
+- Before `youtube.insertPlaylistItem` we check the playlist's tracked entry ids (loaded from D1 once per run) and the playlist contents. So a re-run with the same input doesn't add duplicates.
 - Before `miniflux.markRead` we check that this is the entry's last D1 row. So a re-run can't mark an entry read prematurely.
 - `D1` `INSERT` uses `ON CONFLICT(...) DO NOTHING` so a re-run is a no-op.
 
@@ -211,13 +212,14 @@ Auth model:
 - **Auth**: `/api/auth/passkey/{register,authenticate}/{begin,finish}`, `/api/auth/recovery` (single-use hashed recovery code wipes `admin_passkey`), `/api/auth/logout`, `/api/me`
 - **YouTube OAuth**: `/api/auth/youtube` (302 to Google), `/api/auth/youtube/callback` (exchange + persist encrypted refresh_token, 302 to `/dashboard/oauth?state=connected|denied&reason=<code>`)
 - **Config**: `/api/miniflux/instances` (CRUD), `/api/miniflux/categories?instance_id=N` (live via decrypted token), `/api/youtube/playlists` (live), `/api/mappings` (grouped view + full-replace save: the payload is every mapping, so an instance with no rows sent is cleared; duplicates and malformed playlist ids are a 400; the history snapshot and every write commit in one D1 batch), `/api/mappings/history` (last N snapshots + restore), `/api/config/rotate-keys` (re-encrypt under the current key; also accepts the operator Bearer)
-- **Ops**: `/api/sync/trigger` (invokes sync Worker via Service Binding), `/api/backup/{now,restore/:file,list}`, `/api/backup/:filename` (download)
+- **Settings**: `GET /api/config` (plain settings and the backup timestamps), `PUT /api/config/:key` (writable plain keys only)
+- **Ops**: `/api/sync/trigger` (invokes sync Worker via Service Binding), `POST /api/backup/now`, `GET /api/backups` (list), `GET /api/backup/:filename` (download), `POST /api/backup/restore/:filename`, `GET /api/health` (public: service and version)
 
-### Cross-instance dedup
+### Cross-instance dedup (not implemented)
 
-The v1 sync algorithm treats YouTube as the source of truth for "already added":
+Sync supports one Miniflux instance per FluxTube instance; with two `miniflux_instances` rows the D1-managed loader refuses to run (#179). The planned design treats YouTube as the source of truth for "already added":
 
-- Pass 1's `playlistItems.insert` catching a 409 → "already added"; mark the Miniflux entry read on **every** instance that included it.
+- Pass 1's `playlistItems.insert` catching a 409 → "already added"; mark the Miniflux entry read on **every** Miniflux instance that included it.
 - Pass 2 walking a playlist's contents → for any tracked video not in the playlist, mark-read the entry on every instance that has it.
 
 The mapping table's compound uniqueness (`miniflux_instance_id, miniflux_category, youtube_playlist_id`) makes "which instances included this?" a straight join.
@@ -232,8 +234,18 @@ The mapping table's compound uniqueness (`miniflux_instance_id, miniflux_categor
 | ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `playlistItems.list`   | 1 per 50 items | Pass 1: once per unique playlist per run, only if an unread entry is untracked. Pass 2: once per tracked playlist, on runs that include Pass 2 |
 | `playlistItems.insert` | 50             | Once per new video                                                                                                                             |
+| `playlists.list`       | 1 per 50 items | Dashboard Worker only: each time the mapping editor loads your playlists                                                                       |
 
-At 48 runs/day with moderate volume (~10 new videos), expected daily burn is well under 1,000 units. By default 12 of those runs include Pass 2, so each tracked playlist is listed for removals 12 times a day rather than 48. The Worker aborts the current run with `FatalError('quota_exhausted')` if that run alone crosses 8,000 units. The counter is per run: it cannot see what earlier runs or the dashboard Worker spent, so the daily limit itself is detected from YouTube's answer. A `quotaExceeded` / `dailyLimitExceeded` / rate-limit reason on any call ends the run with the same `quota_exhausted` outcome, without marking anything read.
+Pass 1 and Pass 2 share one listing per playlist per run, and a 5xx page that is retried costs a second unit. A worked example on the default `*/30` schedule (48 runs a day, 12 of them with Pass 2) with 3 mapped playlists of 120 unwatched videos each (3 pages, so 3 units per listing) and 10 new videos a day:
+
+| Spend                                                                                    | Units / day |
+| ---------------------------------------------------------------------------------------- | ----------- |
+| Inserts: 10 × 50                                                                         | 500         |
+| Pass 2 listings: 12 runs × 3 playlists × 3 pages                                         | 108         |
+| Pass 1 listings: only on runs with a new entry, at most 10 × 3 pages (fewer when shared) | ≤ 30        |
+| **Total**                                                                                | **≤ 638**   |
+
+Listing every mapped playlist on every run, as releases before the lazy listing and the Pass 2 cadence did, costs 48 × 3 × 3 = 432 units a day for listings alone, against at most 138 here. Inserts dominate on a busy day: 160 new videos alone is 8,000. The Worker aborts the current run with `FatalError('quota_exhausted')` if that run alone crosses 8,000 units. The counter is per run: it cannot see what earlier runs or the dashboard Worker spent, so the daily limit itself is detected from YouTube's answer. A `quotaExceeded` / `dailyLimitExceeded` / rate-limit reason on any call ends the run with the same `quota_exhausted` outcome, without marking anything read.
 
 Listing is the cost that grows on its own: unwatched videos stay in the playlist, so each listing of a playlist costs one more unit for every 50 videos you have not watched, on every run. Two things keep that in check:
 
@@ -249,17 +261,19 @@ Two things we explicitly _don't_ do:
 
 ## Failure modes and recovery
 
-| Failure                                             | Symptom                                                                                                        | Recovery                                                                                                                                                                   |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| YouTube refresh token revoked                       | `invalid_grant` in logs → `HEARTBEAT_URL_AUTH/fail` fires within one tick                                      | Sign into `/dashboard/settings` → **Reconnect YouTube** (walks OAuth, writes fresh token to D1 encrypted). Post-verification the token no longer expires on a fixed cycle. |
-| YouTube quota exhausted or rate-limited             | `quota_exhausted` → `HEARTBEAT_URL_QUOTA/fail`; no entry is marked read                                        | Wait until midnight Pacific; quota resets daily                                                                                                                            |
-| YouTube `playlistItems.list` fails for one playlist | `youtube_list_playlist_failed` log line; that pair is skipped (`pairs_skipped`), the rest of the run continues | Next cron tick retries. If it repeats for a mapped playlist, check the playlist still exists                                                                               |
-| Miniflux transient 5xx mid-run                      | One or more `entry_processing_failed` / `removal_processing_failed` log lines; run continues                   | Next cron tick picks up where this one left off                                                                                                                            |
-| Video unavailable on YouTube (private / deleted)    | `skipped_unavailable` log line; entry marked read                                                              | Nothing to do — terminal state                                                                                                                                             |
-| Playlist full (YouTube's item limit)                | `playlist_full` log line at error; the pair is skipped (`pairs_skipped`, `playlist_full`), entries stay unread | Remove watched videos from the playlist; the next run adds the waiting entries                                                                                             |
-| Miniflux entry deleted while still in D1            | `entry_gone_from_miniflux` log line; D1 row cleaned up                                                         | Nothing to do — terminal state                                                                                                                                             |
-| D1 transient error                                  | One log line per failed row; run continues                                                                     | Idempotent, next tick reconciles                                                                                                                                           |
-| Worker cron didn't fire                             | Healthchecks.io main check goes red after 35 min                                                               | Check Cloudflare dashboard → Cron Triggers                                                                                                                                 |
+| Failure                                             | Symptom                                                                                                                                                                                          | Recovery                                                                                                                                                                     |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| YouTube refresh token revoked                       | `invalid_grant` in logs → `HEARTBEAT_URL_AUTH/fail` fires within one tick                                                                                                                        | Sign into `/dashboard/settings` → **Reconnect YouTube** (walks OAuth, writes fresh token to D1 encrypted). Post-verification the token no longer expires on a fixed cycle.   |
+| YouTube quota exhausted or rate-limited             | A 403/429 with a quota or rate-limit reason, or the run passing 8,000 units → `quota_exhausted` → `HEARTBEAT_URL_QUOTA/fail`; no entry is marked read                                            | Wait until midnight Pacific; quota resets daily                                                                                                                              |
+| YouTube `playlistItems.list` fails for one playlist | `youtube_list_playlist_failed` log line (with `phase` and `status`); that pair is skipped (`pairs_skipped`), the rest of the run continues                                                       | Next cron tick retries. If it repeats for a mapped playlist, check the playlist still exists and the connected account can read it                                           |
+| A tracked playlist returns 404 in Pass 2            | `pass2_playlist_missing` log line at warn; the playlist is skipped (`pairs_skipped`), its D1 rows stay                                                                                           | If the playlist is gone for good (or no longer mapped), delete its rows from the `queue` table                                                                               |
+| Runtime config fails to load                        | `sync_config_load_failed` log line; `fluxtube_runs{outcome="fatal_config"}`; `HEARTBEAT_URL/fail`                                                                                                | Fix what the message names: no Miniflux instance in D1-managed mode, a second instance (#179), a missing or wrong `D1_KEYCHAIN`, or missing env bindings in env-managed mode |
+| Miniflux transient 5xx mid-run                      | One or more `entry_processing_failed` / `removal_processing_failed` log lines; run continues                                                                                                     | Next cron tick picks up where this one left off                                                                                                                              |
+| Video unavailable on YouTube (private / deleted)    | `skipped_unavailable` log line; entry marked read                                                                                                                                                | Nothing to do — terminal state                                                                                                                                               |
+| Playlist full (YouTube's item limit)                | `playlist_full` log line at error; the pair is skipped (`pairs_skipped`, `playlist_full`), entries stay unread                                                                                   | Remove watched videos from the playlist; the next run adds the waiting entries                                                                                               |
+| Miniflux entry deleted while still in D1            | `entry_gone_from_miniflux` log line; D1 row cleaned up                                                                                                                                           | Nothing to do — terminal state                                                                                                                                               |
+| D1 transient error                                  | A failed tracked-ids or rows read skips that pair or playlist (`state_tracked_ids_failed`, `state_rows_for_playlist_failed`); a failed row write is an entry or removal error. The run continues | Idempotent, next tick reconciles                                                                                                                                             |
+| Worker cron didn't fire, or the run was killed      | Healthchecks.io main check goes red after 35 min; the **Missed runs** Grafana rule fires when an instance reports fewer than 10 scheduled runs in 6 h                                            | Check Cloudflare dashboard → Cron Triggers, and Workers analytics for `exceededCpu`                                                                                          |
 
 The **`/audit`** endpoint is the operator's tool for reconciling drift after these failures. It returns a per-pair JSON dump showing, separately:
 
@@ -280,6 +294,7 @@ Every significant event emits one JSON line to stdout, structured:
   "ts": "2026-06-02T07:30:00.000Z",
   "level": "info",
   "event": "added",
+  "version": "1.2.4",
   "entry_id": 12345,
   "video_id": "abc...",
   "playlist_id": "PL..."
@@ -291,10 +306,11 @@ When `GRAFANA_LOKI_URL` / `_USER` / `_TOKEN` are set, every line is also fanned 
 - Buffered in memory during the run.
 - Flushed via `ctx.waitUntil(fetch(...))` at end-of-run (success **or** fatal). A background `POST /sync` returns 202 before its run has finished, so it flushes again when that run settles; the metric sink follows the same rule.
 - One stream per invocation, labels `{app: "fluxtube", service: "sync", env: "production", instance_id, version, run_id: "<uuid>"}`.
+- Fire-and-forget; a Loki outage logs `loki_push_failed` at warn and never affects the sync.
 
 The dashboard Worker uses a copy of the same logger and sink (`workers/dashboard/src/logger.ts`, `logsink.ts`, wired per request in `request_log.ts`) with `service: "dashboard"` and no `run_id`. It logs an audit trail of admin actions: passkey and recovery outcomes, backup runs and restores, Miniflux instance, mapping and config edits, and the YouTube OAuth outcome. See `docs/observability.md` → _Dashboard Worker events_.
 
-- Fire-and-forget; a Loki outage logs `loki_push_failed` at warn and never affects the sync.
+Both Workers push OTLP gauge metrics when `GRAFANA_OTLP_*` is set: the sync Worker one set per run, the dashboard Worker its backup outcome, and both a `fluxtube_build_info` gauge naming the release they run. Each Worker's series keep a stable identity across runs (`service.instance.id` is the Worker's name), and the sync Worker's carry `trigger` (`scheduled` or `manual`).
 
 See `docs/observability.md` for query examples.
 
@@ -302,7 +318,7 @@ See `docs/observability.md` for query examples.
 
 ## Cron + manual trigger split
 
-The `scheduled` handler is the production driver: every 30 minutes, Cloudflare Cron Triggers fires it. The `fetch` handler exists for operator actions and is reached on the `workers.dev` subdomain with Bearer auth.
+The `scheduled` handler is the production driver: every 30 minutes, Cloudflare Cron Triggers fires it. The `fetch` handler exists for operator actions (`POST /sync`, `GET /audit`), with Bearer auth; the dashboard Worker's `POST /api/sync/trigger` reaches it over the Service Binding.
 
 Critical separation: the **`fetch` handler does not ping Healthchecks**. The dead-man's switch is exclusively the cron's signal. Pinging it from a manual call would mask a stuck schedule.
 
@@ -344,7 +360,7 @@ Deployment happens outside this repository. On a release, `release-please.yml` s
 6. Deploy both Workers: `wrangler deploy --name <output> --keep-vars --define VERSION:'"X.Y.Z"'`. `--name` is mandatory — the committed names are placeholders.
 7. Build `dashboard/` and deploy it with `wrangler pages deploy` (which also bundles the `/api/*` Pages Function).
 8. Smoke-test the dashboard: `GET /api/health` must report the version just deployed.
-9. Optionally run `pnpm sync-grafana` against the checked-out dashboards + alerts, and push an OTLP `fluxtube.deploys` metric.
+9. Optionally run `pnpm sync-grafana` against the checked-out dashboards + alerts, and push an OTLP `fluxtube.deploys` metric (see `docs/observability.md` → _Deployment correlation_ for its attributes).
 
 Cron schedules are **not** set by `wrangler deploy` — neither `wrangler.toml` declares `[triggers]`, so Terraform's `cloudflare_workers_cron_trigger` resources (and their `cron_enabled` kill switches) are the only owner.
 

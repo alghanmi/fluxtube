@@ -44,7 +44,7 @@ interface Env {
   SESSION_SIGNING_KEY?: string;
   /**
    * Same bearer token the workers/sync router accepts. Lets existing
-   * operator scripts (trigger-sync.sh, etc.) hit dashboard endpoints
+   * operator scripts hit dashboard endpoints
    * without a passkey session.
    */
   MANUAL_TRIGGER_TOKEN?: string;
@@ -105,6 +105,41 @@ const app = new Hono<{ Bindings: Env }>();
 // First, so every route below can reach its request's logger.
 
 attachRequestLogging(app);
+
+// ─── Build info on an isolate's first request ────────────────────────────
+// The nightly backup run reports the release too, but a deploy would then
+// stay invisible for up to a day. Each isolate reports once, on the first
+// request it serves: a deploy starts new isolates, and the deploy's own
+// `GET /api/health` smoke test is usually that first request. One OTLP push
+// per isolate, flushed after the response; no extra cron.
+
+let buildInfoReported = false;
+
+/** Test hook: make the next request report again, as a new isolate would. */
+export function resetBuildInfoReport(): void {
+  buildInfoReported = false;
+}
+
+app.use('*', async (c, next) => {
+  if (!buildInfoReported) {
+    const metrics = buildMetricsSink(c.env, crypto.randomUUID());
+    if (metrics) {
+      buildInfoReported = true;
+      emitBuildInfo(metrics, 'dashboard', VERSION, new Date(), {
+        instance_id: c.env.INSTANCE_ID ?? 'unknown',
+        trigger: 'request',
+      });
+      // Hono's executionCtx getter throws when the runtime passed no
+      // context; the report is then dropped rather than failing the request.
+      try {
+        metrics.flush(c.executionCtx);
+      } catch {
+        buildInfoReported = false;
+      }
+    }
+  }
+  return next();
+});
 
 // ─── Liveness / version probe ────────────────────────────────────────────
 // Public; used by CI deploy verification + curl smoke tests.
@@ -264,11 +299,13 @@ export async function scheduledHandler(
   const now = Math.floor(Date.now() / 1000);
   const metrics = buildMetricsSink(env, crypto.randomUUID());
   // Both exits flush the sink (emitBackupMetrics), so the nightly run reports
-  // the release this Worker is running. Once a day is the dashboard's only
-  // report: it has no other cron.
+  // the release this Worker is running, as each isolate's first request also
+  // does. `trigger` keeps the two in separate series, so a request report and
+  // the cron's never write out-of-order samples to one series.
   if (metrics) {
     emitBuildInfo(metrics, 'dashboard', VERSION, new Date(), {
       instance_id: env.INSTANCE_ID ?? 'unknown',
+      trigger: 'scheduled',
     });
   }
   const { logger, shipping } = buildLogger(env);
