@@ -179,7 +179,7 @@ All four surfaces are optional; enable any subset.
 | **Grafana Cloud Loki** | Structured log shipping                                | `grafana_loki_url`, `grafana_loki_user`, `GRAFANA_LOKI_TOKEN`                 |
 | **Grafana Cloud OTLP** | Gauge metrics for each run, over OTLP/HTTP JSON        | `grafana_otlp_url`, `grafana_otlp_user`, `GRAFANA_OTLP_TOKEN`                 |
 
-Every log line and metric carries `version` and `instance_id`, so one Grafana stack can serve several instances. Both Workers ship logs, told apart by the Loki `service` label (`sync`, `dashboard`); the dashboard Worker's lines are an audit trail of sign-ins, recovery, backups and edits. `fluxtube_build_info` reports the release each Worker runs, and an alert fires when the sync Worker is not on the newest deploy. [`docs/observability.md`](./docs/observability.md) has LogQL and PromQL recipes and the metric reference. The dashboards and alert rules are in `docs/grafana/`.
+Every log line and metric carries `version` and `instance_id`, so one Grafana stack can serve several instances. Both Workers ship logs, told apart by the Loki `service` label (`sync`, `dashboard`); the dashboard Worker's lines are an audit trail of sign-ins, recovery, backups and edits. `fluxtube_build_info` reports the release each Worker runs, and an alert fires when the sync and dashboard Workers of one instance report different releases. [`docs/observability.md`](./docs/observability.md) has LogQL and PromQL recipes and the metric reference. The dashboards and alert rules are in `docs/grafana/`.
 
 ## CI
 
