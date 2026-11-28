@@ -22,7 +22,7 @@ On each cron tick (every 30 minutes by default):
 1. **Pass 1, add.** For each configured `(category, playlist)` pair, fetch the unread Miniflux entries. For every YouTube video that is not already in the playlist, call `playlistItems.insert` and record a row in D1.
 2. **Pass 2, remove.** For each tracked row, check whether the video is still in its playlist. If you have removed it, mark the Miniflux entry read and delete the D1 row.
 
-Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothing could be added, the listing is skipped to save quota. Pass 2 runs on every 4th scheduled run by default: on the default `*/30` schedule, a video you removed is noticed within 2 hours, for about a quarter of the list quota running it every run would cost. The `pass2_every_n_runs` Terraform input (the `PASS2_EVERY_N_RUNS` binding) sets N; `1` runs Pass 2 on every run. A manual `POST /sync` always runs Pass 2.
+Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothing could be added, the listing is skipped to save quota. If YouTube reports a playlist full (5,000 items), its entries stay unread until you make room, and no entry is ever marked read because of a quota or rate-limit refusal. Pass 2 runs on every 4th scheduled run by default: on the default `*/30` schedule, a video you removed is noticed within 2 hours, for about a quarter of the list quota running it every run would cost. The `pass2_every_n_runs` Terraform input (the `PASS2_EVERY_N_RUNS` binding) sets N; `1` runs Pass 2 on every run. A manual `POST /sync` always runs Pass 2.
 
 Each mapping can skip YouTube Shorts: Pass 1 marks a Short read in Miniflux instead of adding it. Shorts are detected from `/shorts/` links only; a Short linked as a normal watch URL is still added. In the dashboard, the **Skip Shorts** toggle sits on each mapping row (and in the row's edit card); like any mapping edit, it takes effect when you press **Save changes**.
 
@@ -108,15 +108,16 @@ Worker secrets, set with `wrangler secret put --name <worker>` on the Worker tha
 
 | Secret                                                       | Read by   | Why                                                                                                                                                          |
 | ------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MINIFLUX_API_TOKEN`                                         | sync      | Read entries and mark them read                                                                                                                              |
+| `MINIFLUX_API_TOKEN`                                         | sync      | Read entries and mark them read. Only in env-managed mode; a claimed dashboard keeps the instance's token encrypted in D1                                    |
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`                 | both      | OAuth token exchange (sync) and the dashboard's YouTube sign-in                                                                                              |
 | `YOUTUBE_REFRESH_TOKEN`                                      | sync      | Only in env-managed mode; a claimed dashboard keeps it encrypted in D1                                                                                       |
 | `MANUAL_TRIGGER_TOKEN`                                       | both      | Bearer token for `POST /sync`, `GET /audit` and the `/api/*` operator routes                                                                                 |
 | `D1_KEYCHAIN`                                                | both      | `{ current, keys }` JSON for AES-GCM encryption of D1 columns. Must be the same on both Workers                                                              |
 | `SESSION_SIGNING_KEY`                                        | dashboard | HMAC key for session cookies                                                                                                                                 |
-| `RP_ID`                                                      | dashboard | WebAuthn relying-party ID: a registrable suffix of the dashboard host                                                                                        |
 | `GRAFANA_LOKI_TOKEN`, `GRAFANA_OTLP_TOKEN`                   | both      | Optional: log and metric push                                                                                                                                |
 | `HEARTBEAT_URL`, `HEARTBEAT_URL_AUTH`, `HEARTBEAT_URL_QUOTA` | sync      | Optional Healthchecks.io ping URLs. A ping URL lets its holder ping the check, so it is a secret. Leave the `heartbeat_url*` inputs unset when you use these |
+
+The WebAuthn relying-party ID, `RP_ID`, is not a secret: Terraform sets it on the dashboard Worker from `dashboard_domain`, alongside the other plain-text bindings (`INSTANCE_ID`, `PASS2_EVERY_N_RUNS`, the Grafana URLs and users).
 
 Key rotation is in [`docs/encryption-keychain.md`](./docs/encryption-keychain.md).
 
