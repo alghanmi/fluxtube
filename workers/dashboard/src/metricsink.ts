@@ -21,7 +21,7 @@ export interface MetricSample {
 
 export interface MetricsSink {
   push(sample: MetricSample): void;
-  flush(ctx: ExecutionContext): void;
+  flush(ctx: Pick<ExecutionContext, 'waitUntil'>): void;
 }
 
 export interface OtlpConfig {
@@ -72,7 +72,7 @@ export class OtlpMetricsSink implements MetricsSink {
     this.buffer.push(sample);
   }
 
-  flush(ctx: ExecutionContext): void {
+  flush(ctx: Pick<ExecutionContext, 'waitUntil'>): void {
     if (this.buffer.length === 0) return;
     const samples = this.buffer;
     this.buffer = [];

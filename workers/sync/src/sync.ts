@@ -99,7 +99,8 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
 export interface RunOptions {
   /**
    * Whether this run includes Pass 2 (removal detection). Default true.
-   * Scheduled runs set it from `PASS2_EVERY_N_RUNS`; manual runs never do.
+   * Scheduled runs set it from `PASS2_EVERY_N_RUNS`; manual runs leave the
+   * default, so they always run Pass 2.
    */
   runPass2?: boolean;
 }
