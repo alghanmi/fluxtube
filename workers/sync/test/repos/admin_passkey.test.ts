@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { AdminPasskeyRepo } from '../../src/repos/admin_passkey';
 import { resetV1Schema } from '../testdb';
