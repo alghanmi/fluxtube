@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 // Mock @simplewebauthn/server BEFORE importing anything that transitively

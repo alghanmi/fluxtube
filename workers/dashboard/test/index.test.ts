@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { env } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import app from '../src/index';
 
 describe('dashboard worker — Phase 0 health probe', () => {
