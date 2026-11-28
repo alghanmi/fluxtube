@@ -270,7 +270,7 @@ A starter dashboard ships in this repo: `docs/grafana/dashboards/fluxtube-overvi
 | Items added                        | `sum(sum_over_time(fluxtube_items_added[$__interval]))`                                                                                              |
 | Items marked read                  | `sum(sum_over_time(fluxtube_items_marked_read[$__interval]))`                                                                                        |
 | Quota per day vs limit             | `sum by (instance_id) (sum_over_time(fluxtube_quota_used[1d]))`, lines at 8,000 and 10,000                                                           |
-| Runs per day                       | `sum by (instance_id) (count_over_time(fluxtube_runs[1d]))`, reference line at 48 (the default `*/30` schedule)                                      |
+| Runs per day                       | `sum by (instance_id) (count_over_time(fluxtube_runs{trigger="scheduled"}[1d]))`, reference line at 48 (the default `*/30` schedule)                 |
 | Playlist size                      | `max by (instance_id, playlist_id) (last_over_time(fluxtube_playlist_items[3h]))`, lines at 4,500 and 5,000                                          |
 | Unread backlog                     | `max by (instance_id, category) (max_over_time(fluxtube_unread_entries[$__interval]))`, plus the `fluxtube_items_skipped_tracked` proxy              |
 | Tracked rows                       | `max by (instance_id, playlist_id) (last_over_time(fluxtube_tracked_rows[3h]))`                                                                      |
