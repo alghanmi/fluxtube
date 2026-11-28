@@ -3,6 +3,7 @@ import {
   FatalError,
   MinifluxEntryNotFoundError,
   PlaylistFullError,
+  PlaylistListError,
   VideoUnavailableError,
 } from './types';
 import type { CategoryPlaylistMapping, PlaylistItemRef } from './types';
@@ -244,6 +245,7 @@ export async function runSync(
       logger.error('youtube_list_playlist_failed', {
         playlist_id: pair.playlistId,
         phase: 'pass1',
+        ...(err instanceof PlaylistListError ? { status: err.status } : {}),
         error: errMsg(err),
       });
       counts.pairs_skipped++;
@@ -420,23 +422,29 @@ export async function runSync(
       // come from operator-configured mappings and a 404 means a real
       // config error — Pass 2's playlist set can include stale rows from a
       // previous config (e.g. a v0-era playlist that got removed from
-      // the mapping without deleting its queue rows). A 404 on such a
-      // playlist should log + skip, not abort the whole run.
+      // the mapping without deleting its queue rows). A failed listing
+      // skips this playlist, not the whole run.
+      //
+      // Only a 404 says the playlist is gone. A 5xx, 429 or non-quota 403
+      // is transient or about access: the rows must stay, so it is logged
+      // as a plain listing failure without the clean-up hint.
       //
       // Other quota / auth Fatal reasons still propagate — those aren't
       // per-playlist.
-      if (err instanceof FatalError && err.reason === 'playlist_list_failed') {
+      if (err instanceof PlaylistListError && err.status === 404) {
         logger.warn('pass2_playlist_missing', {
           playlist_id: playlistId,
-          hint: 'Playlist returned 404 — deleted or from a prior config. Consider cleaning the D1 queue rows for this playlist.',
+          status: err.status,
+          hint: 'Playlist returned 404: deleted, or left over from a prior config. If it is gone for good, clean the D1 queue rows for this playlist.',
         });
         counts.pairs_skipped++;
         continue;
       }
-      if (err instanceof FatalError) throw err;
+      if (err instanceof FatalError && err.reason !== 'playlist_list_failed') throw err;
       logger.error('youtube_list_playlist_failed', {
         playlist_id: playlistId,
         phase: 'pass2',
+        ...(err instanceof PlaylistListError ? { status: err.status } : {}),
         error: errMsg(err),
       });
       counts.pairs_skipped++;

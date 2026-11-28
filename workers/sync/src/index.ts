@@ -118,9 +118,13 @@ export default {
     // Common attributes for every OTLP data point. instance_id lives as a
     // per-sample attribute (Prometheus label) so Grafana's label_values()
     // template variable finds it. Resource-attribute-only labels land on
-    // target_info, not on individual metric series.
+    // target_info, not on individual metric series. `trigger` keeps
+    // scheduled and manual runs in separate series: overlapping runs then
+    // never write out-of-order samples to one series, and the missed-runs
+    // rule can count scheduled runs only (a config-load failure included).
     const commonAttributes: Record<string, string> = {
       instance_id: env.INSTANCE_ID ?? 'unknown',
+      trigger: 'scheduled',
     };
     // Every exit below flushes the metric sink, so each cron run reports the
     // release it is running, whatever its outcome.
@@ -291,8 +295,11 @@ export default {
     }
 
     const logger = createLogger(parseLogLevel(runtime.syncLogLevel), sink);
+    // `trigger: 'manual'` gives manual runs their own series (see the
+    // scheduled handler).
     const commonAttributes: Record<string, string> = {
       instance_id: env.INSTANCE_ID ?? 'unknown',
+      trigger: 'manual',
     };
     try {
       return await handleFetch(

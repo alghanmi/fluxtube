@@ -162,3 +162,22 @@ export class FatalError extends Error {
     this.name = 'FatalError';
   }
 }
+
+/**
+ * `playlistItems.list` failed for one playlist after its retry: 404 (the
+ * playlist is gone), a 5xx, a 429 or a 403 without a quota reason. A
+ * `FatalError` with reason `playlist_list_failed`, so existing reason checks
+ * keep working; callers skip the playlist rather than abort the run. `status`
+ * is the HTTP status, so a caller can tell a deleted playlist (404) from a
+ * transient failure.
+ */
+export class PlaylistListError extends FatalError {
+  constructor(
+    public readonly playlistId: string,
+    public readonly status: number,
+    message: string,
+  ) {
+    super('playlist_list_failed', message);
+    this.name = 'PlaylistListError';
+  }
+}
