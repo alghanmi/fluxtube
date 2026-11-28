@@ -44,7 +44,7 @@ const READABLE_KEYS = [
 
 export function attachConfigRoutes(app: Hono<{ Bindings: ConfigEnv }>): void {
   // Operator route: accepts the Bearer token so rotation can run straight
-  // after `make worker-secrets` pushes a new keychain. It can't read or
+  // after a new keychain is pushed to the Workers. It can't read or
   // redirect any credential — only re-encrypt in place.
   //
   //   200 { current, rotated, alreadyCurrent }

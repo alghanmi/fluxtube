@@ -44,7 +44,7 @@ interface Env {
   SESSION_SIGNING_KEY?: string;
   /**
    * Same bearer token the workers/sync router accepts. Lets existing
-   * operator scripts (trigger-sync.sh, etc.) hit dashboard endpoints
+   * operator scripts hit dashboard endpoints
    * without a passkey session.
    */
   MANUAL_TRIGGER_TOKEN?: string;
