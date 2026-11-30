@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/alghanmi/fluxtube/compare/v1.2.4...v1.3.0) (2026-11-30)
+
+
+### Features
+
+* backlog metrics, quota savings and alert fixes ([#264](https://github.com/alghanmi/fluxtube/issues/264)) ([51e3335](https://github.com/alghanmi/fluxtube/commit/51e33354c3d7b5a62c1da7f909864bcb963fcd91))
+
 ## [1.2.4](https://github.com/alghanmi/fluxtube/compare/v1.2.3...v1.2.4) (2026-11-07)
 
 
