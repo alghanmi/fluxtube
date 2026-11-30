@@ -1,0 +1,48 @@
+{
+  "uid": "fluxtube-version-drift",
+  "title": "FluxTube — sync and dashboard Workers on different releases",
+  "condition": "B",
+  "data": [
+    {
+      "refId": "A",
+      "datasourceUid": "${DS_PROMETHEUS}",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 90000,
+        "to": 0
+      },
+      "model": {
+        "refId": "A",
+        "expr": "max by (instance_id, dashboard_version) (label_replace((max by (instance_id, version) (max_over_time(timestamp(fluxtube_build_info{service=\"dashboard\"})[25h:5m])) == on (instance_id) group_left max by (instance_id) (max by (instance_id, version) (max_over_time(timestamp(fluxtube_build_info{service=\"dashboard\"})[25h:5m])))) unless on (instance_id, version) (max by (instance_id, version) (max_over_time(timestamp(fluxtube_build_info{service=\"sync\"})[35m:5m])) == on (instance_id) group_left max by (instance_id) (max by (instance_id, version) (max_over_time(timestamp(fluxtube_build_info{service=\"sync\"})[35m:5m])))), \"dashboard_version\", \"$1\", \"version\", \"(.*)\")) > on (instance_id) group_left (sync_version) max by (instance_id, sync_version) (label_replace((min by (instance_id, version) (min_over_time(timestamp(fluxtube_build_info{service=\"sync\"})[25h:5m])) and on (instance_id, version) (max by (instance_id, version) (max_over_time(timestamp(fluxtube_build_info{service=\"sync\"})[35m:5m])) == on (instance_id) group_left max by (instance_id) (max by (instance_id, version) (max_over_time(timestamp(fluxtube_build_info{service=\"sync\"})[35m:5m]))))), \"sync_version\", \"$1\", \"version\", \"(.*)\"))",
+        "instant": true
+      }
+    },
+    {
+      "refId": "B",
+      "datasourceUid": "-100",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "model": {
+        "refId": "B",
+        "type": "math",
+        "expression": "$A > 0"
+      }
+    }
+  ],
+  "noDataState": "OK",
+  "execErrState": "Error",
+  "for": "1h",
+  "annotations": {
+    "summary": "Instance {{ $labels.instance_id }}'s dashboard Worker reports release {{ $labels.dashboard_version }} while its sync Worker reports {{ $labels.sync_version }}.",
+    "description": "Both Workers report the release they run as `fluxtube_build_info{service, version}` (aggregated over `trigger`): the sync Worker on every scheduled run, the dashboard Worker on its nightly backup run and on the first request each new isolate serves, which includes the post-deploy `GET /api/health` smoke test. The rule takes each Worker's newest reported version per instance: the sync Worker's from the last 35 minutes (one cron period plus grace), the dashboard Worker's from the last 25 hours (one nightly report plus grace). It returns an instance only when the two differ AND the dashboard's newest report is later than the first time the sync Worker reported its current version. That second condition is what keeps a deploy quiet: when the sync Worker moves to a new release before the dashboard has reported again, the dashboard's day-old sample predates the change and is not compared. The remaining window is the sync Worker's next cron run after the dashboard reports the new release first (up to 30 minutes), which `for: 1h` absorbs. When it fires, one Worker was not updated by the last deploy (a skipped or failed `wrangler deploy`, or a rollback of one Worker only): check `GET /api/health` on the dashboard and the sync Worker's `version` log field, then redeploy the release to both. An empty result is healthy, so `noDataState` is `OK`. If either Worker stops reporting, this rule goes silent; the missed-runs and backup-missing rules cover that."
+  },
+  "labels": {
+    "app": "fluxtube",
+    "severity": "warning",
+    "instance_id": "{{ $labels.instance_id }}"
+  },
+  "isPaused": false
+}

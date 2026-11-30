@@ -47,6 +47,12 @@ variable "sync_log_level" {
   default     = "info"
 }
 
+variable "pass2_every_n_runs" {
+  description = "Scheduled sync runs include Pass 2 (removal detection) only on every Nth cron slot. 1 = every run; the default 4 on */30 = removals noticed within 2 hours."
+  type        = number
+  default     = 4
+}
+
 variable "heartbeat_url" {
   description = "Deprecated: set the matching HEARTBEAT_URL* Worker secret instead; a value here is stored in Terraform state. Healthchecks.io ping base URL — no trailing slash, no /fail suffix. Empty disables heartbeats."
   type        = string

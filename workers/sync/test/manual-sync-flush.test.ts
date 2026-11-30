@@ -1,4 +1,4 @@
-import { env as testEnv } from 'cloudflare:test';
+import { env as testEnv } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Env } from '../src/types';
@@ -73,10 +73,19 @@ const later = <T>(value: T): Promise<T> =>
 interface Pushed {
   lokiEvents: string[];
   otlpMetricNames: string[];
+  /** One map per OTLP push: resource attribute key → string value. */
+  otlpResources: Array<Record<string, string>>;
+  /** The `trigger` attribute of every pushed data point. */
+  otlpPointTriggers: Array<string | undefined>;
 }
 
 function stubNetwork(opts: { minifluxFails?: boolean } = {}): Pushed {
-  const pushed: Pushed = { lokiEvents: [], otlpMetricNames: [] };
+  const pushed: Pushed = {
+    lokiEvents: [],
+    otlpMetricNames: [],
+    otlpResources: [],
+    otlpPointTriggers: [],
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -94,11 +103,33 @@ function stubNetwork(opts: { minifluxFails?: boolean } = {}): Pushed {
       }
       if (url.origin === new URL(OTLP).origin) {
         const body = JSON.parse(String(init?.body)) as {
-          resourceMetrics: Array<{ scopeMetrics: Array<{ metrics: Array<{ name: string }> }> }>;
+          resourceMetrics: Array<{
+            resource: { attributes: Array<{ key: string; value: { stringValue: string } }> };
+            scopeMetrics: Array<{
+              metrics: Array<{
+                name: string;
+                gauge: {
+                  dataPoints: Array<{
+                    attributes: Array<{ key: string; value: { stringValue: string } }>;
+                  }>;
+                };
+              }>;
+            }>;
+          }>;
         };
         for (const rm of body.resourceMetrics) {
+          pushed.otlpResources.push(
+            Object.fromEntries(rm.resource.attributes.map((a) => [a.key, a.value.stringValue])),
+          );
           for (const sm of rm.scopeMetrics) {
-            for (const m of sm.metrics) pushed.otlpMetricNames.push(m.name);
+            for (const m of sm.metrics) {
+              pushed.otlpMetricNames.push(m.name);
+              for (const dp of m.gauge.dataPoints) {
+                pushed.otlpPointTriggers.push(
+                  dp.attributes.find((a) => a.key === 'trigger')?.value.stringValue,
+                );
+              }
+            }
           }
         }
         return new Response('{}', { status: 200 });
@@ -176,5 +207,49 @@ describe('POST /sync (background) ships its logs and metrics', () => {
 
     expect(pushed.lokiEvents).toContain('manual_sync_failed');
     expect(pushed.otlpMetricNames.filter((n) => n === 'fluxtube.runs')).toHaveLength(1);
+  });
+});
+
+describe('OTLP series identity', () => {
+  it('keeps service.instance.id stable across runs and ships the run id as run_id', async () => {
+    const pushed = stubNetwork();
+    for (let i = 0; i < 2; i++) {
+      const ctx = collectingCtx();
+      const res = await worker.fetch(
+        new Request('https://sync.test/sync', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${TOKEN}` },
+        }),
+        envManaged(),
+        ctx,
+      );
+      expect(res.status).toBe(202);
+      await ctx.drain();
+    }
+
+    const runResources = pushed.otlpResources.filter((r) => r['run_id'] !== undefined);
+    expect(runResources.length).toBeGreaterThanOrEqual(2);
+    const instanceIds = new Set(runResources.map((r) => r['service.instance.id']));
+    expect([...instanceIds]).toEqual(['fluxtube-test-sync']);
+    const runIds = new Set(runResources.map((r) => r['run_id']));
+    expect(runIds.size).toBe(2);
+  });
+
+  it('labels every point of a manual run trigger=manual, apart from scheduled runs', async () => {
+    const pushed = stubNetwork();
+    const ctx = collectingCtx();
+    const res = await worker.fetch(
+      new Request('https://sync.test/sync?wait=1', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      }),
+      envManaged(),
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    await ctx.drain();
+
+    expect(pushed.otlpPointTriggers.length).toBeGreaterThan(0);
+    expect(new Set(pushed.otlpPointTriggers)).toEqual(new Set(['manual']));
   });
 });

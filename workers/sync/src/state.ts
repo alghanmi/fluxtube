@@ -18,6 +18,19 @@ export class QueueState {
     return row !== null;
   }
 
+  /**
+   * Every Miniflux entry id tracked for one playlist, in one query. Pass 1
+   * loads this once per playlist and checks entries against it in memory,
+   * instead of one `exists()` round trip per unread entry.
+   */
+  async entryIdsForPlaylist(youtubePlaylistId: string): Promise<Set<number>> {
+    const result = await this.db
+      .prepare('SELECT miniflux_entry_id FROM queue WHERE youtube_playlist_id = ?')
+      .bind(youtubePlaylistId)
+      .all<{ miniflux_entry_id: number }>();
+    return new Set((result.results ?? []).map((r) => r.miniflux_entry_id));
+  }
+
   async insert(row: QueueRow): Promise<void> {
     await this.db
       .prepare(

@@ -23,6 +23,10 @@ MINIFLUX_URL="https://reader.miniflux.app"
 # detection only — Shorts that arrive as `/watch?v=` URLs slip through.
 CATEGORY_PLAYLIST_MAPPING='[{"category":"YouTube — Test","playlist_id":"PLxxxxxxxxxxxxxxxx","skip_shorts":true}]'
 SYNC_LOG_LEVEL="info"
+# Scheduled runs include Pass 2 (removal detection) only on every Nth cron
+# slot. Unset = 4 (every 2 h on */30); 1 = every run. Manual POST /sync
+# always runs Pass 2.
+PASS2_EVERY_N_RUNS="4"
 HEARTBEAT_URL=""
 # Optional per-reason Healthchecks ping URLs. Each one is a separate check;
 # the Worker pings the matching URL on FatalError with the matching reason

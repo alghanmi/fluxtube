@@ -1,8 +1,11 @@
 // Mapping editor — Phase 10 redesign.
 //
 // One section per Miniflux instance, one row per mapping. Rows collapse
-// to a summary (rss-node → flow-line → playlist-node + skip-shorts +
-// filament status) and expand in-place to a raised card for editing.
+// to a summary (rss-node → flow-line → playlist-node + filament status,
+// with a "Skip Shorts" toggle under it) and expand in-place to a raised
+// card for editing. The row toggle and the card's checkbox edit the same
+// `skipShorts` field; neither saves on its own — both go through the
+// action bar like any other edit.
 // No modals; no toasts. A floating action bar pins to the viewport
 // bottom when anything is dirty or a save is in flight.
 //
@@ -406,6 +409,8 @@ function InstanceSection(props: {
                 key={r.key}
                 row={r}
                 playlists={playlists}
+                saveDisabled={saveDisabled}
+                onChange={(patch) => onChange(r.key, patch)}
                 onEdit={() => onEditOpen(r.key)}
                 onRemove={() => onRemove(r.key)}
               />
@@ -431,10 +436,12 @@ function InstanceSection(props: {
 function RowSummary(props: {
   row: Row;
   playlists: api.YouTubePlaylist[];
+  saveDisabled: boolean;
+  onChange: (patch: Partial<Row>) => void;
   onEdit: () => void;
   onRemove: () => void;
 }): preact.JSX.Element {
-  const { row, playlists, onEdit, onRemove } = props;
+  const { row, playlists, saveDisabled, onChange, onEdit, onRemove } = props;
   // Reachability: if a playlist list has loaded and this row's playlist ID
   // isn't in it, we assume the playlist is unreachable (deleted, private,
   // wrong account). If the list hasn't loaded yet (playlists.length === 0),
@@ -446,6 +453,7 @@ function RowSummary(props: {
     ? 'filament-error'
     : 'filament-idle';
   const playlistLabel = playlist ? playlist.title : row.youtubePlaylistId || '(unset)';
+  const shortsHintId = `me-shorts-hint-${row.key}`;
 
   return (
     <div class={`me-row${unreachable ? ' me-row--err' : ''}`}>
@@ -473,7 +481,7 @@ function RowSummary(props: {
             aria-label="Edit mapping"
             title="Edit mapping"
           >
-            <TubeIcon name="save" size={18} variant="muted" />
+            <TubeIcon name="edit" size={18} variant="muted" />
           </button>
           <button
             class="me-row-btn"
@@ -485,11 +493,23 @@ function RowSummary(props: {
           </button>
         </span>
       </div>
-      {row.skipShorts && (
-        <div class="me-row-caption">
-          <span class="me-row-caption-tag">skip shorts</span>
-        </div>
-      )}
+      <div class="me-row-caption">
+        <label class="me-row-shorts">
+          <input
+            type="checkbox"
+            checked={row.skipShorts}
+            disabled={saveDisabled}
+            aria-describedby={shortsHintId}
+            onChange={(e) =>
+              onChange({ skipShorts: (e.currentTarget as HTMLInputElement).checked })
+            }
+          />
+          <span>Skip Shorts</span>
+        </label>
+        <span class="me-row-shorts-hint" id={shortsHintId}>
+          Shorts are detected from YouTube <code>/shorts/</code> links.
+        </span>
+      </div>
       {unreachable && (
         <div class="me-row-inline-err">
           <TubeIcon name="filament-error" size={16} />
@@ -651,7 +671,7 @@ function FloatingActionBar(props: {
             onClick={onSave}
             disabled={!dirty}
           >
-            <TubeIcon name="save" size={16} />
+            <TubeIcon name="confirm" size={16} />
             Save changes
           </button>
         )}

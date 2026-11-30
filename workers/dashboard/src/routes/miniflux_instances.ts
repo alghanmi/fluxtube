@@ -17,6 +17,7 @@ import { encrypt, parseKeychain } from '../crypto';
 import type { Keychain } from '../crypto';
 import { MinifluxInstancesRepo } from '../repos/miniflux_instances';
 import type { MinifluxInstanceUpdate } from '../repos/miniflux_instances';
+import { logFor } from '../request_log';
 
 export interface MinifluxInstancesEnv extends DashboardAuthEnv {
   DB: D1Database;
@@ -81,6 +82,7 @@ export function attachMinifluxInstanceRoutes(app: Hono<{ Bindings: MinifluxInsta
       updatedAt: now,
     });
 
+    logFor(c.req.raw).info('miniflux_instance.create', { miniflux_instance_id: id });
     return c.json(
       { id, displayName: parsed.displayName, url: parsed.url, createdAt: now, updatedAt: now },
       201,
@@ -131,6 +133,14 @@ export function attachMinifluxInstanceRoutes(app: Hono<{ Bindings: MinifluxInsta
       patch.apiTokenKv = encrypted.kv;
     }
     await repo.update(id, patch);
+    // Which fields changed, never their values: the URL names the
+    // operator's Miniflux host and the token is a credential.
+    logFor(c.req.raw).info('miniflux_instance.update', {
+      miniflux_instance_id: id,
+      display_name_changed: parsed.displayName !== undefined,
+      url_changed: parsed.url !== undefined && parsed.url !== existing.url,
+      api_token_changed: parsed.apiToken !== undefined,
+    });
 
     const updated = await repo.get(id);
     if (!updated) return c.json({ error: 'not_found_after_update' }, 500);
@@ -155,6 +165,7 @@ export function attachMinifluxInstanceRoutes(app: Hono<{ Bindings: MinifluxInsta
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
     await repo.delete(id);
+    logFor(c.req.raw).warn('miniflux_instance.delete', { miniflux_instance_id: id });
     return c.json({ ok: true });
   });
 }

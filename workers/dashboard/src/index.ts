@@ -4,7 +4,8 @@ import { claimCookieHeader, signChallenge } from './auth/challenge';
 import { clearSessionCookieHeader } from './auth/session';
 import { AdminPasskeyRepo } from './repos/admin_passkey';
 import { generateBackup } from './backup';
-import { OtlpMetricsSink } from './metricsink';
+import { emitBuildInfo, OtlpMetricsSink } from './metricsink';
+import { attachRequestLogging, buildLogger, logFor } from './request_log';
 import type { MetricsSink } from './metricsink';
 import { attachBackupRoutes } from './routes/backup';
 import { attachConfigRoutes } from './routes/config';
@@ -43,7 +44,7 @@ interface Env {
   SESSION_SIGNING_KEY?: string;
   /**
    * Same bearer token the workers/sync router accepts. Lets existing
-   * operator scripts (trigger-sync.sh, etc.) hit dashboard endpoints
+   * operator scripts hit dashboard endpoints
    * without a passkey session.
    */
   MANUAL_TRIGGER_TOKEN?: string;
@@ -89,9 +90,56 @@ interface Env {
   GRAFANA_OTLP_URL?: string;
   GRAFANA_OTLP_USER?: string;
   GRAFANA_OTLP_TOKEN?: string;
+  /**
+   * Grafana Cloud Loki log shipping. All three must be set; otherwise the
+   * Worker logs to stdout only (`wrangler tail`).
+   */
+  GRAFANA_LOKI_URL?: string;
+  GRAFANA_LOKI_USER?: string;
+  GRAFANA_LOKI_TOKEN?: string;
 }
 
 const app = new Hono<{ Bindings: Env }>();
+
+// ─── Structured logging ──────────────────────────────────────────────────
+// First, so every route below can reach its request's logger.
+
+attachRequestLogging(app);
+
+// ─── Build info on an isolate's first request ────────────────────────────
+// The nightly backup run reports the release too, but a deploy would then
+// stay invisible for up to a day. Each isolate reports once, on the first
+// request it serves: a deploy starts new isolates, and the deploy's own
+// `GET /api/health` smoke test is usually that first request. One OTLP push
+// per isolate, flushed after the response; no extra cron.
+
+let buildInfoReported = false;
+
+/** Test hook: make the next request report again, as a new isolate would. */
+export function resetBuildInfoReport(): void {
+  buildInfoReported = false;
+}
+
+app.use('*', async (c, next) => {
+  if (!buildInfoReported) {
+    const metrics = buildMetricsSink(c.env, crypto.randomUUID());
+    if (metrics) {
+      buildInfoReported = true;
+      emitBuildInfo(metrics, 'dashboard', VERSION, new Date(), {
+        instance_id: c.env.INSTANCE_ID ?? 'unknown',
+        trigger: 'request',
+      });
+      // Hono's executionCtx getter throws when the runtime passed no
+      // context; the report is then dropped rather than failing the request.
+      try {
+        metrics.flush(c.executionCtx);
+      } catch {
+        buildInfoReported = false;
+      }
+    }
+  }
+  return next();
+});
 
 // ─── Liveness / version probe ────────────────────────────────────────────
 // Public; used by CI deploy verification + curl smoke tests.
@@ -202,6 +250,7 @@ app.post('/api/auth/recovery', async (c) => {
   }
   const code = body.recovery_code;
   if (typeof code !== 'string' || code.length === 0) {
+    logFor(c.req.raw).warn('auth.recovery.fail', { reason: 'missing_recovery_code' });
     return c.json({ error: 'missing_recovery_code' }, 400);
   }
   const hash = await sha256Hex(code);
@@ -209,7 +258,11 @@ app.post('/api/auth/recovery', async (c) => {
     hash,
     Math.floor(Date.now() / 1000),
   );
-  if (wiped === 0) return c.json({ error: 'invalid_recovery_code' }, 401);
+  if (wiped === 0) {
+    logFor(c.req.raw).warn('auth.recovery.fail', { reason: 'invalid_recovery_code' });
+    return c.json({ error: 'invalid_recovery_code' }, 401);
+  }
+  logFor(c.req.raw).warn('auth.recovery.ok', { passkeys_wiped: wiped });
 
   const headers = new Headers({ 'Content-Type': 'application/json' });
   headers.append('Set-Cookie', clearSessionCookieHeader());
@@ -244,10 +297,26 @@ export async function scheduledHandler(
   ctx: ExecutionContext,
 ): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
-  const metrics = buildMetricsSink(env);
+  const metrics = buildMetricsSink(env, crypto.randomUUID());
+  // Both exits flush the sink (emitBackupMetrics), so the nightly run reports
+  // the release this Worker is running, as each isolate's first request also
+  // does. `trigger` keeps the two in separate series, so a request report and
+  // the cron's never write out-of-order samples to one series.
+  if (metrics) {
+    emitBuildInfo(metrics, 'dashboard', VERSION, new Date(), {
+      instance_id: env.INSTANCE_ID ?? 'unknown',
+      trigger: 'scheduled',
+    });
+  }
+  const { logger, shipping } = buildLogger(env);
   try {
     const result = await generateBackup(env, new Date());
     await new ConfigRepo(env.DB).setPlain('backup_last_success_at', String(now), now);
+    logger.info('backup.run.ok', {
+      trigger: 'cron',
+      key: result.key,
+      size_bytes: result.sizeBytes,
+    });
     emitBackupMetrics(metrics, ctx, env, {
       outcome: 'success',
       sizeBytes: result.sizeBytes,
@@ -255,15 +324,24 @@ export async function scheduledHandler(
     });
   } catch (err) {
     await new ConfigRepo(env.DB).setPlain('backup_last_failure_at', String(now), now);
+    logger.error('backup.run.fail', {
+      trigger: 'cron',
+      message: err instanceof Error ? err.message : String(err),
+    });
     emitBackupMetrics(metrics, ctx, env, { outcome: 'failure' });
     // Re-throw so the cron surfaces the failure to Cloudflare's execution log.
     throw err;
+  } finally {
+    if (shipping) logger.flush(ctx);
   }
 }
 
 // ─── Metrics helpers ─────────────────────────────────────────────────────
 
-function buildMetricsSink(env: Env): MetricsSink | undefined {
+// `service.instance.id` is stable (the Worker's name) so each backup gauge
+// is one series per instance across nights; the per-invocation id rides
+// along as the `run_id` resource attribute (on `target_info`).
+function buildMetricsSink(env: Env, runId: string): MetricsSink | undefined {
   if (!env.GRAFANA_OTLP_URL || !env.GRAFANA_OTLP_USER || !env.GRAFANA_OTLP_TOKEN) {
     return undefined;
   }
@@ -275,8 +353,10 @@ function buildMetricsSink(env: Env): MetricsSink | undefined {
       resourceAttributes: {
         'service.name': 'fluxtube-dashboard',
         'service.namespace': 'production',
+        'service.instance.id': `fluxtube-${env.INSTANCE_ID ?? 'unknown'}-dashboard`,
         'service.version': VERSION,
         instance_id: env.INSTANCE_ID ?? 'unknown',
+        run_id: runId,
       },
     },
     (event, fields) =>

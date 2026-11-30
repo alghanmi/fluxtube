@@ -1,6 +1,6 @@
 // Test-side schema bootstrap.
 //
-// vitest-pool-workers gives each test a fresh in-memory D1, but doesn't run
+// vitest-plugin gives each test a fresh in-memory D1, but doesn't run
 // the migrations for us. We could `exec()` the migration file, but D1's
 // `.exec()` chokes on multi-line CREATE bodies (real bug — same one that
 // forced auth.test.ts to inline its own DDL). Simplest workable path:

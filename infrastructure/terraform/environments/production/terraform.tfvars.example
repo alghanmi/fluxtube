@@ -18,8 +18,8 @@ cloudflare_account_id = "0123456789abcdef0123456789abcdef"
 
 # ── Multi-instance identity ─────────────────────────────────────────────────
 # Regex: ^[a-z0-9-]+$, max length 32. Becomes the prefix for every Cloudflare
-# resource name (e.g. "alghanmi" → "fluxtube-alghanmi-sync",
-# "fluxtube-alghanmi-dashboard", "fluxtube-alghanmi-backups", etc.).
+# resource name (e.g. "example" → "fluxtube-example-sync",
+# "fluxtube-example-dashboard", "fluxtube-example-backups", etc.).
 instance_id      = "instance-name"
 dashboard_domain = "fluxtube.example.com"
 history_window   = 10
@@ -31,6 +31,7 @@ history_window   = 10
 miniflux_url              = "https://reader.example.com"
 category_playlist_mapping = "[{\"category\":\"YouTube — Tech\",\"playlist_id\":\"PLxxxxxxxxxxxxxxxx\"}]"
 sync_log_level            = "info"
+pass2_every_n_runs        = 4 # on */30 = removals noticed within 2 h; 1 = every run
 cron_schedule             = "*/30 * * * *"
 cron_enabled              = true
 
@@ -52,7 +53,7 @@ backup_retention_days   = 120
 # heartbeat_url_quota = "https://hc-ping.com/00000000-0000-0000-0000-000000000000"
 
 # ── Grafana Cloud (optional — empty disables) ───────────────────────────────
-grafana_loki_url  = "https://logs-prod-006.grafana.net"
+grafana_loki_url  = "https://logs-prod-<n>.grafana.net"
 grafana_loki_user = "123456"
-grafana_otlp_url  = "https://otlp-gateway-prod-us-east-0.grafana.net/otlp"
+grafana_otlp_url  = "https://otlp-gateway-prod-<region>.grafana.net/otlp"
 grafana_otlp_user = "123456"

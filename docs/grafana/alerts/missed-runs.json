@@ -1,0 +1,48 @@
+{
+  "uid": "fluxtube-missed-runs",
+  "title": "FluxTube — missed sync runs",
+  "condition": "B",
+  "data": [
+    {
+      "refId": "A",
+      "datasourceUid": "${DS_PROMETHEUS}",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 86400,
+        "to": 0
+      },
+      "model": {
+        "refId": "A",
+        "expr": "((sum by (instance_id) (count_over_time(fluxtube_runs{trigger=\"scheduled\"}[6h])) or (group by (instance_id) (count_over_time(fluxtube_runs{trigger=\"scheduled\"}[18h] offset 6h)) * 0)) and on (instance_id) group by (instance_id) (count_over_time(fluxtube_runs{trigger=\"scheduled\"}[18h] offset 6h))) < 10",
+        "instant": true
+      }
+    },
+    {
+      "refId": "B",
+      "datasourceUid": "-100",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "model": {
+        "refId": "B",
+        "type": "math",
+        "expression": "$A < 10"
+      }
+    }
+  ],
+  "noDataState": "OK",
+  "execErrState": "Error",
+  "for": "30m",
+  "annotations": {
+    "summary": "An established instance reported fewer scheduled sync runs than expected in the last 6 hours.",
+    "description": "Every scheduled sync run that ends, successfully or not, reports one `fluxtube_runs` point labelled `trigger=\"scheduled\"`; a failed run, including one whose runtime config failed to load (`outcome=\"fatal_config\"`), counts as a run that happened, whatever its `outcome`. Manual `POST /sync` runs are labelled `trigger=\"manual\"` and are not counted, so they cannot hide missed cron runs. The rule is per instance and returns a row only for an instance that is short of runs, so an empty result (NoData) is healthy and `noDataState` is `OK`; do not flip it to `Alerting`. It looks only at established instances: ones that reported scheduled runs between 6 and 24 hours ago. Such an instance with fewer than 10 runs in the last 6 hours fires, including one with none at all, which the `or … * 0` term keeps in the result as 0 instead of letting it disappear. A brand-new instance does not fire in its first 6 hours, and an instance stopped on purpose (`cron_enabled = false`, a decommissioned instance) fires for up to a day and then drops out; silence it for that day if the stop is planned. Causes of a shortfall: (1) the invocation was killed before it finished, most often for exceeding its CPU limit (visible only in Cloudflare's Workers analytics: dashboard → Workers → the sync Worker → Metrics, or the GraphQL Analytics API, `workersInvocationsAdaptive` with `status = exceededCpu`); (2) the Cron Trigger did not fire (check the trigger in the Cloudflare dashboard and the Worker's deploy state); (3) the metrics push failed (look for `otlp_push_failed` in `wrangler tail`). The threshold assumes the default `*/30 * * * *` schedule, which produces 12 runs in 6 hours, and leaves room for two misses; scale it if your `cron_schedule` differs (for example `< 4` for `0 * * * *`, which produces 6)."
+  },
+  "labels": {
+    "app": "fluxtube",
+    "severity": "warning",
+    "instance_id": "{{ $labels.instance_id }}"
+  },
+  "isPaused": false
+}

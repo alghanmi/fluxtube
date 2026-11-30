@@ -3,7 +3,7 @@
 # The dashboard Worker's nightly cron writes objects here via the BACKUPS
 # binding. Naming shape matches the resource-name prefix pattern:
 #
-#   instance_id = "alghanmi" → bucket name = "fluxtube-alghanmi-backups"
+#   instance_id = "example" → bucket name = "fluxtube-example-backups"
 
 resource "cloudflare_r2_bucket" "backups" {
   account_id = var.cloudflare_account_id

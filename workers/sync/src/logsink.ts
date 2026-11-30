@@ -25,7 +25,7 @@ export interface LogSink {
 }
 
 export interface LokiConfig {
-  /** Base URL of the Grafana Cloud Loki instance, e.g. `https://logs-prod-006.grafana.net`. */
+  /** Base URL of the Grafana Cloud Loki instance, e.g. `https://logs-prod-<n>.grafana.net`. */
   baseUrl: string;
   /** Numeric user ID from Grafana Cloud (the part before `:` in the auth pair). */
   userId: string;

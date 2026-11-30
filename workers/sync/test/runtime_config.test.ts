@@ -1,4 +1,4 @@
-import { env as testEnv } from 'cloudflare:test';
+import { env as testEnv } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { encrypt, type Keychain } from '../src/crypto';
 import { AdminPasskeyRepo } from '../src/repos/admin_passkey';

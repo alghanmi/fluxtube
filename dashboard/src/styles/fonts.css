@@ -1,0 +1,55 @@
+/*
+ * Self-hosted typefaces, from the @fontsource packages pinned in
+ * package.json. Both are under the SIL Open Font License 1.1; the licence
+ * texts are copied from those packages to public/fonts/*-OFL.txt and are
+ * served next to the site, as the OFL requires of redistributed copies.
+ *
+ * Only the Latin subset is shipped, as woff2. Glyphs outside it fall back
+ * to the next family in --font-display / --font-mono. There is one file
+ * per face, so no unicode-range: it would only stop the browser using
+ * glyphs the file does have.
+ *
+ * Fraunces: one variable file with every axis the CSS sets (wght, opsz,
+ * SOFT, WONK). No italic file is shipped: the Google Fonts request this
+ * replaces loaded the roman only, so <em> has always been the browser's
+ * synthesised oblique, and that is kept.
+ *
+ * IBM Plex Mono: static 400, 500 and 600. 600 is what bold text
+ * (<strong>, headings without an explicit weight) resolves to.
+ *
+ * Vite resolves the package paths below and emits the files, content-
+ * hashed, under /_astro/.
+ */
+
+@font-face {
+  font-family: 'Fraunces';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/fraunces/files/fraunces-latin-full-normal.woff2')
+    format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2') format('woff2');
+}

@@ -17,6 +17,7 @@ import type { DashboardAuthEnv } from '../auth/require_auth';
 import { parseKeychain } from '../crypto';
 import { ConfigRepo } from '../repos/config';
 import { rotateKeys } from '../rotate_keys';
+import { logFor } from '../request_log';
 
 export interface ConfigEnv extends DashboardAuthEnv {
   DB: D1Database;
@@ -43,7 +44,7 @@ const READABLE_KEYS = [
 
 export function attachConfigRoutes(app: Hono<{ Bindings: ConfigEnv }>): void {
   // Operator route: accepts the Bearer token so rotation can run straight
-  // after `make worker-secrets` pushes a new keychain. It can't read or
+  // after a new keychain is pushed to the Workers. It can't read or
   // redirect any credential — only re-encrypt in place.
   //
   //   200 { current, rotated, alreadyCurrent }
@@ -64,11 +65,20 @@ export function attachConfigRoutes(app: Hono<{ Bindings: ConfigEnv }>): void {
     }
     const result = await rotateKeys(c.env.DB, keychain, nowSec());
     if (!result.ok) {
+      logFor(c.req.raw).error('config.rotate_keys.fail', {
+        current: result.current,
+        failed: result.failed.length,
+      });
       return c.json(
         { error: 'rotation_incomplete', current: result.current, failed: result.failed },
         500,
       );
     }
+    logFor(c.req.raw).info('config.rotate_keys.ok', {
+      current: result.current,
+      rotated: result.rotated,
+      already_current: result.alreadyCurrent,
+    });
     return c.json({
       current: result.current,
       rotated: result.rotated,
@@ -108,6 +118,8 @@ export function attachConfigRoutes(app: Hono<{ Bindings: ConfigEnv }>): void {
     if (!validated.ok) return c.json({ error: validated.error }, 400);
 
     await new ConfigRepo(c.env.DB).setPlain(key, validated.value, nowSec());
+    // Only plain, non-secret keys are writable here, so the value is safe to log.
+    logFor(c.req.raw).info('config.set', { key, value: validated.value });
     return c.json({ key, value: validated.value });
   });
 }

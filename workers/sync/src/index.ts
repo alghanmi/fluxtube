@@ -1,16 +1,17 @@
 import { ping } from './heartbeat';
 import { createLogger, parseLogLevel } from './logger';
 import { LokiSink } from './logsink';
-import { emitRunMetrics, OtlpMetricsSink } from './metricsink';
+import { emitBuildInfo, emitRunMetrics, OtlpMetricsSink } from './metricsink';
 import { MinifluxClient } from './miniflux';
 import { authorized, handleFetch } from './router';
 import { loadRuntimeConfig, type NormalizedRuntimeConfig } from './runtime_config';
+import { decidePass2, parseEveryN } from './schedule';
 import { QueueState } from './state';
 import { runSync, type SyncDeps } from './sync';
 import { FatalError } from './types';
 import { YouTubeClient } from './youtube';
 import type { LogSink } from './logsink';
-import type { MetricsSink } from './metricsink';
+import type { MetricsSink, RunOutcome } from './metricsink';
 import type { Env } from './types';
 import type { Logger } from './logger';
 
@@ -47,6 +48,7 @@ function buildLokiSink(env: Env, runId: string): LogSink | undefined {
       apiToken: env.GRAFANA_LOKI_TOKEN,
       labels: {
         app: 'fluxtube',
+        service: 'sync',
         env: 'production',
         instance_id: env.INSTANCE_ID ?? 'unknown',
         run_id: runId,
@@ -59,8 +61,14 @@ function buildLokiSink(env: Env, runId: string): LogSink | undefined {
 
 /**
  * Construct an OtlpMetricsSink iff all three GRAFANA_OTLP_* env vars are
- * set. `service.instance.id` carries the run_id so an operator can pivot
- * from a Loki log line to its metric data points using the same UUID.
+ * set.
+ *
+ * `service.instance.id` is stable across runs (the Worker's name), so
+ * Mimir's OTLP translation gives every gauge one series per instance
+ * rather than a fresh single-sample series per run. That is what makes
+ * `quantile_over_time` / `sum_over_time` mean "across runs". The run id
+ * still ships as the `run_id` resource attribute (on `target_info`), so
+ * an operator can pivot from a Loki line to the run that emitted it.
  */
 function buildMetricsSink(env: Env, runId: string): MetricsSink | undefined {
   if (!env.GRAFANA_OTLP_URL || !env.GRAFANA_OTLP_USER || !env.GRAFANA_OTLP_TOKEN) {
@@ -74,9 +82,10 @@ function buildMetricsSink(env: Env, runId: string): MetricsSink | undefined {
       resourceAttributes: {
         'service.name': 'fluxtube',
         'service.namespace': 'production',
-        'service.instance.id': runId,
+        'service.instance.id': `fluxtube-${env.INSTANCE_ID ?? 'unknown'}-sync`,
         'service.version': VERSION,
         instance_id: env.INSTANCE_ID ?? 'unknown',
+        run_id: runId,
       },
     },
     warnToStderr,
@@ -91,9 +100,7 @@ function warnToStderr(event: string, fields?: Record<string, unknown>): void {
   );
 }
 
-function fatalOutcome(
-  err: unknown,
-): 'fatal_invalid_grant' | 'fatal_quota_exhausted' | 'fatal_other' {
+function fatalOutcome(err: unknown): Exclude<RunOutcome, 'success' | 'fatal_config'> {
   if (err instanceof FatalError) {
     if (err.reason === 'invalid_grant') return 'fatal_invalid_grant';
     if (err.reason === 'quota_exhausted') return 'fatal_quota_exhausted';
@@ -102,15 +109,26 @@ function fatalOutcome(
 }
 
 export default {
-  async scheduled(
-    _controller: ScheduledController,
-    env: Env,
-    ctx: ExecutionContext,
-  ): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const runId = crypto.randomUUID();
     const sink = buildLokiSink(env, runId);
     const metrics = buildMetricsSink(env, runId);
     const startedAt = new Date();
+
+    // Common attributes for every OTLP data point. instance_id lives as a
+    // per-sample attribute (Prometheus label) so Grafana's label_values()
+    // template variable finds it. Resource-attribute-only labels land on
+    // target_info, not on individual metric series. `trigger` keeps
+    // scheduled and manual runs in separate series: overlapping runs then
+    // never write out-of-order samples to one series, and the missed-runs
+    // rule can count scheduled runs only (a config-load failure included).
+    const commonAttributes: Record<string, string> = {
+      instance_id: env.INSTANCE_ID ?? 'unknown',
+      trigger: 'scheduled',
+    };
+    // Every exit below flushes the metric sink, so each cron run reports the
+    // release it is running, whatever its outcome.
+    if (metrics) emitBuildInfo(metrics, 'sync', VERSION, startedAt, commonAttributes);
 
     // Dual-mode config load. In D1-managed mode (admin_passkey present)
     // this reads mappings + credentials from D1; otherwise it falls back
@@ -127,6 +145,17 @@ export default {
       if (env.HEARTBEAT_URL) {
         ctx.waitUntil(ping(env.HEARTBEAT_URL, 'fail', bootstrapLogger));
       }
+      // Report the run so the outcome panel and the missed-runs rule see a
+      // failing run rather than a gap that reads as idle.
+      if (metrics) {
+        metrics.push({
+          name: 'fluxtube.runs',
+          value: 1,
+          ts: startedAt,
+          attributes: { ...commonAttributes, outcome: 'fatal_config' },
+        });
+        metrics.flush(ctx);
+      }
       bootstrapLogger.flush(ctx);
       throw err;
     }
@@ -134,21 +163,29 @@ export default {
     // Post-load: log level comes from the resolved runtime (env or D1-derived).
     const logger = createLogger(parseLogLevel(runtime.syncLogLevel), sink);
 
-    // Common attributes for every OTLP data point. instance_id lives as a
-    // per-sample attribute (Prometheus label) so Grafana's label_values()
-    // template variable finds it. Resource-attribute-only labels land on
-    // target_info, not on individual metric series.
-    const commonAttributes: Record<string, string> = {
-      instance_id: env.INSTANCE_ID ?? 'unknown',
-    };
-
     // Optional start-ping; fire-and-forget but kept alive past the handler.
     if (env.HEARTBEAT_URL) {
       ctx.waitUntil(ping(env.HEARTBEAT_URL, 'start', logger));
     }
 
+    // Held outside the try so the fatal path can still read how much quota
+    // the failed run spent (YouTubeClient.quotaUsed).
+    let deps: SyncDeps | undefined;
     try {
-      const summary = await runSync(runtime.mappings, buildDeps(runtime, env, logger));
+      deps = buildDeps(runtime, env, logger);
+      const pass2 = decidePass2(
+        controller.scheduledTime,
+        controller.cron,
+        parseEveryN(env.PASS2_EVERY_N_RUNS),
+      );
+      if (pass2.reason === 'unsupported_cron') {
+        logger.warn('pass2_every_n_unsupported_cron', {
+          cron: controller.cron,
+          every_n: pass2.everyN,
+          hint: 'PASS2_EVERY_N_RUNS needs a "*/M * * * *" schedule; running Pass 2 every run.',
+        });
+      }
+      const summary = await runSync(runtime.mappings, deps, { runPass2: pass2.run });
 
       if (metrics) {
         emitRunMetrics(metrics, summary, 'success', startedAt, commonAttributes);
@@ -187,7 +224,8 @@ export default {
       }
       // Emit the fluxtube.runs metric with the failure outcome so the
       // success-rate panel reflects the run. We don't emit the per-summary
-      // gauges — runSync didn't return a summary.
+      // gauges — runSync didn't return a summary — but the quota the run
+      // spent before failing is real spend, so it is pushed too.
       if (metrics) {
         metrics.push({
           name: 'fluxtube.runs',
@@ -195,6 +233,14 @@ export default {
           ts: startedAt,
           attributes: { ...commonAttributes, outcome: fatalOutcome(err) },
         });
+        if (deps) {
+          metrics.push({
+            name: 'fluxtube.quota.used',
+            value: deps.youtube.quotaUsed,
+            ts: startedAt,
+            attributes: { ...commonAttributes },
+          });
+        }
         metrics.flush(ctx);
       }
       logger.flush(ctx);
@@ -249,8 +295,11 @@ export default {
     }
 
     const logger = createLogger(parseLogLevel(runtime.syncLogLevel), sink);
+    // `trigger: 'manual'` gives manual runs their own series (see the
+    // scheduled handler).
     const commonAttributes: Record<string, string> = {
       instance_id: env.INSTANCE_ID ?? 'unknown',
+      trigger: 'manual',
     };
     try {
       return await handleFetch(

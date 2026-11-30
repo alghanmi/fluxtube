@@ -210,3 +210,96 @@ describe('emitRunMetrics', () => {
     });
   });
 });
+
+describe('emitRunMetrics — backlog gauges', () => {
+  const BACKLOG_SUMMARY: RunMetricsInput = {
+    ...SAMPLE_SUMMARY,
+    playlist_items: { PLa: 120, PLb: 7 },
+    tracked_rows: { PLa: 40 },
+    unread_entries: { Videos: 55, Talks: 0 },
+    pass2_pending_removals: 2,
+    pairs_skipped: 1,
+  };
+
+  it('pushes one labelled sample per playlist / category plus the two scalars', () => {
+    const pushed: MetricSample[] = [];
+    const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };
+    emitRunMetrics(sink, BACKLOG_SUMMARY, 'success', new Date(), { instance_id: 'test' });
+
+    // 11 fixed + 2 playlist.items + 1 tracked.rows + 2 unread.entries + 2 scalars
+    expect(pushed).toHaveLength(18);
+
+    const named = (name: string): MetricSample[] => pushed.filter((s) => s.name === name);
+    expect(named('fluxtube.playlist.items').map((s) => [s.attributes, s.value])).toEqual([
+      [{ instance_id: 'test', playlist_id: 'PLa' }, 120],
+      [{ instance_id: 'test', playlist_id: 'PLb' }, 7],
+    ]);
+    expect(named('fluxtube.tracked.rows').map((s) => [s.attributes, s.value])).toEqual([
+      [{ instance_id: 'test', playlist_id: 'PLa' }, 40],
+    ]);
+    expect(named('fluxtube.unread.entries').map((s) => [s.attributes, s.value])).toEqual([
+      [{ instance_id: 'test', category: 'Videos' }, 55],
+      [{ instance_id: 'test', category: 'Talks' }, 0],
+    ]);
+    expect(named('fluxtube.pass2.pending_removals')).toEqual([
+      expect.objectContaining({ value: 2, attributes: { instance_id: 'test' } }),
+    ]);
+    expect(named('fluxtube.pairs.skipped')).toEqual([
+      expect.objectContaining({ value: 1, attributes: { instance_id: 'test' } }),
+    ]);
+  });
+
+  it('groups per-playlist samples into one OTLP metric with a data point each', () => {
+    const pushed: MetricSample[] = [];
+    const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };
+    emitRunMetrics(sink, BACKLOG_SUMMARY, 'success', new Date(), { instance_id: 'test' });
+
+    const payload = buildOtlpPayload(pushed, { 'service.name': 'fluxtube' });
+    const metrics = payload.resourceMetrics[0]?.scopeMetrics[0]?.metrics ?? [];
+    const items = metrics.find((m) => m.name === 'fluxtube.playlist.items');
+    expect(items?.gauge.dataPoints).toHaveLength(2);
+    expect(items?.gauge.dataPoints[0]?.attributes).toEqual([
+      { key: 'instance_id', value: { stringValue: 'test' } },
+      { key: 'playlist_id', value: { stringValue: 'PLa' } },
+    ]);
+    expect(items?.gauge.dataPoints[0]?.asDouble).toBe(120);
+    expect(metrics.find((m) => m.name === 'fluxtube.pass2.pending_removals')).toBeDefined();
+    expect(metrics.find((m) => m.name === 'fluxtube.pairs.skipped')).toBeDefined();
+  });
+
+  it('leaves out the Pass 2 gauges on a run that skipped Pass 2', () => {
+    const pushed: MetricSample[] = [];
+    const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };
+    emitRunMetrics(
+      sink,
+      { ...BACKLOG_SUMMARY, pass2_pending_removals: 0, pass2_ran: false },
+      'success',
+      new Date(),
+      { instance_id: 'test' },
+    );
+    const names = pushed.map((s) => s.name);
+    expect(names).not.toContain('fluxtube.pass2.pending_removals');
+    expect(names).not.toContain('fluxtube.tracked.rows');
+    // Pass 1 still listed the playlists and the categories, and its skips count.
+    expect(names.filter((n) => n === 'fluxtube.playlist.items')).toHaveLength(2);
+    expect(names).toContain('fluxtube.unread.entries');
+    expect(names).toContain('fluxtube.pairs.skipped');
+  });
+
+  it('keeps the Pass 2 gauges on a run that ran Pass 2', () => {
+    const pushed: MetricSample[] = [];
+    const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };
+    emitRunMetrics(sink, { ...BACKLOG_SUMMARY, pass2_ran: true }, 'success', new Date());
+    const names = pushed.map((s) => s.name);
+    expect(names).toContain('fluxtube.pass2.pending_removals');
+    expect(names).toContain('fluxtube.tracked.rows');
+  });
+
+  it('emits no backlog samples when the summary omits them', () => {
+    const pushed: MetricSample[] = [];
+    const sink = { push: (s: MetricSample) => pushed.push(s), flush: () => {} };
+    emitRunMetrics(sink, SAMPLE_SUMMARY, 'success', new Date());
+    expect(pushed.map((s) => s.name)).not.toContain('fluxtube.playlist.items');
+    expect(pushed.map((s) => s.name)).not.toContain('fluxtube.pairs.skipped');
+  });
+});

@@ -1,9 +1,24 @@
 /**
  * TubeIcon — the Phase 10 icon set for the FluxTube dashboard.
  *
- * Fourteen glyphs, one component. SVG paths + color mapping are ported
+ * One component, one glyph per name. SVG paths + color mapping are ported
  * verbatim from the design bundle's TubeIcon.dc.html; do not edit paths
  * without updating the source-of-truth handoff artifact.
+ *
+ * `edit` and `confirm` are the exceptions, both drawn in this repository
+ * to the bundle's rules: 24×24 viewBox, 1.6 stroke, round caps and joins,
+ * single colour, no more than five strokes. They ship under the
+ * repository's MIT licence like the rest of the set.
+ *
+ * - `edit` (a pencil): the bundle has no edit glyph, and the mapping row's
+ *   edit button had borrowed `save`.
+ * - `confirm` (a check mark) replaces the bundle's `save`, an arrow into a
+ *   tray that reads as "download". Nothing in the dashboard is saved by
+ *   downloading, so the arrow glyph is gone; if a download action ever
+ *   gains an icon, add a `download` glyph for it rather than reusing one.
+ *
+ * Every rendered icon carries `data-icon="<name>"` so tests (and anyone
+ * inspecting the DOM) can tell which glyph a control shows.
  *
  * Colors flow through the dashboard's CSS variables so token changes
  * (`--color-*` in `global.css`) propagate automatically. The amber
@@ -24,7 +39,8 @@ export type TubeIconName =
   | 'rss-node'
   | 'playlist-node'
   | 'flow-line'
-  | 'save'
+  | 'confirm'
+  | 'edit'
   | 'discard'
   | 'add'
   | 'remove'
@@ -73,7 +89,8 @@ function resolveMainColor(name: TubeIconName, variant: TubeIconVariant): string 
   if (name === 'backup-fresh') return T.success;
   if (name === 'backup-stale') return T.inkMuted;
   if (
-    name === 'save' ||
+    name === 'confirm' ||
+    name === 'edit' ||
     name === 'discard' ||
     name === 'add' ||
     name === 'remove' ||
@@ -152,19 +169,29 @@ function renderGlyph(name: TubeIconName, main: string) {
           />
         </>
       );
-    case 'save':
+    case 'confirm':
+      return (
+        <path
+          d="M5.5 12.5 L10 17 L18.5 7.5"
+          stroke={main}
+          strokeWidth="1.6"
+          fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      );
+    case 'edit':
       return (
         <>
-          <path d="M12 4.5 L12 14.5" stroke={main} strokeWidth="1.6" strokeLinecap="round" />
           <path
-            d="M7.5 11 L12 15.5 L16.5 11"
+            d="M15 5.5 L18.5 9 L9 18.5 L5 19 L5.5 15 Z"
             stroke={main}
             strokeWidth="1.6"
             fill="none"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <path d="M5 18.5 L19 18.5" stroke={main} strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M12.8 7.7 L16.3 11.2" stroke={main} strokeWidth="1.6" strokeLinecap="round" />
         </>
       );
     case 'discard':
@@ -283,6 +310,7 @@ export function TubeIcon(props: TubeIconProps): JSX.Element {
       viewBox="0 0 24 24"
       fill="none"
       style={mergedStyle}
+      data-icon={name}
       {...accessibleProps}
       {...svgProps}
     >

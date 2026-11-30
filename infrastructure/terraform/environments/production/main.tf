@@ -52,6 +52,7 @@ module "fluxtube" {
   miniflux_url              = var.miniflux_url
   category_playlist_mapping = var.category_playlist_mapping
   sync_log_level            = var.sync_log_level
+  pass2_every_n_runs        = var.pass2_every_n_runs
   heartbeat_url             = var.heartbeat_url
   heartbeat_url_auth        = var.heartbeat_url_auth
   heartbeat_url_quota       = var.heartbeat_url_quota

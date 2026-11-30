@@ -50,11 +50,12 @@ Pinned versions — don't drift without explicit instruction:
 - **Dashboard API:** Hono on the Worker; `@simplewebauthn/server` for passkeys; `zod` for backup schema validation
 - **Dashboard PWA:** Astro 7.x + Preact islands, calls the dashboard Worker via Service Binding from Pages
 - **Encryption:** Web Crypto AES-GCM with a JSON keychain (`D1_KEYCHAIN` secret), key-versioned + rotatable
-- **IaC:** Terraform >= 1.9 with Cloudflare provider `~> 5.0` — resource names prefixed with `var.instance_id`
+- **IaC:** Terraform >= 1.10 (the S3 backend's `use_lockfile`) with Cloudflare provider `~> 5.21`, held below 5.25.0 in the production root — resource names prefixed with `var.instance_id`
 - **Terraform state:** CF R2 via the S3 backend (fully partial — all values supplied at `terraform init` time)
 - **CI/CD:** GitHub Actions
 - **Versioning & releases:** SemVer 1.x via [release-please](https://github.com/googleapis/release-please) reading Conventional Commits. `bump-minor-pre-major` was dropped when v1.0.0 shipped.
-- **Testing:** Vitest with `@cloudflare/vitest-pool-workers`
+- **Testing:** Vitest 5; `@cloudflare/vitest-plugin` runs the Worker tests inside workerd, happy-dom the PWA islands
+- **Fonts:** Fraunces + IBM Plex Mono self-hosted from pinned `@fontsource` packages in `site/` and `dashboard/`; no third-party origin
 - **Formatting:** Prettier (default, 2-space indent, single quotes)
 - **Linting:** ESLint 10 flat config with `typescript-eslint`
 
@@ -83,21 +84,23 @@ Pinned versions — don't drift without explicit instruction:
 │   └── dependabot.yml
 ├── docs/
 │   ├── architecture.md                # design deep-dive (Pass 1/2, D1, dual-mode, crypto, backups)
-│   ├── observability.md               # LogQL + PromQL recipes + grafana sync workflow
+│   ├── observability.md               # LogQL + PromQL recipes, metric + alert reference, grafana sync workflow
 │   ├── setup.md                       # local-dev quick start
+│   ├── encryption-keychain.md         # D1_KEYCHAIN shape + key rotation runbook
 │   └── grafana/
 │       ├── dashboards/                # JSON dashboards; pushed by scripts/sync-grafana.ts at deploy time
 │       └── alerts/                    # JSON alert rules
 ├── infrastructure/terraform/
 │   ├── _modules/fluxtube-environment/
 │   │   ├── d1.tf                      # cloudflare_d1_database name = fluxtube-<instance_id>
-│   │   ├── worker-sync.tf             # sync Worker + cron trigger (gated by var.cron_enabled)
-│   │   ├── worker-dashboard.tf        # dashboard Worker + backup cron
+│   │   ├── worker_sync.tf             # sync Worker + cron trigger (gated by var.cron_enabled)
+│   │   ├── worker_dashboard.tf        # dashboard Worker + backup cron (gated by var.dashboard_cron_enabled)
 │   │   ├── r2.tf                      # backups bucket + 120-day lifecycle
 │   │   ├── pages.tf                   # Pages project + service binding to dashboard Worker
 │   │   ├── variables.tf               # var.instance_id (required), var.dashboard_domain, ...
 │   │   ├── outputs.tf
-│   │   └── locals.tf                  # local.prefix = "fluxtube-${var.instance_id}"
+│   │   ├── versions.tf                # required_version + provider constraint
+│   │   └── locals.tf                  # local.prefix = "fluxtube-${var.instance_id}", plain_text bindings
 │   └── environments/production/
 │       ├── main.tf                    # fully partial s3 backend
 │       ├── variables.tf
@@ -105,14 +108,16 @@ Pinned versions — don't drift without explicit instruction:
 │       └── backend.hcl.example
 ├── scripts/
 │   ├── sync-grafana.ts                # push dashboards + alerts to Grafana (run at deploy time)
+│   ├── docs-check.sh                  # pnpm docs:check — README covers every root script, links resolve
 │   └── package.json
 ├── site/                              # fluxtube.forklabs.cc — Astro 7.x marketing site
 │   ├── astro.config.mjs
 │   ├── package.json                   # @fluxtube/site
 │   ├── tsconfig.json
-│   ├── public/                        # robots.txt, .well-known/security.txt, _headers
+│   ├── public/                        # robots.txt, .well-known/security.txt, _headers, fonts/*-OFL.txt
 │   └── src/
 │       ├── layouts/BaseLayout.astro
+│       ├── styles/fonts.css           # self-hosted @font-face (Fraunces, IBM Plex Mono via @fontsource)
 │       ├── styles/global.css          # design tokens (Fraunces + IBM Plex Mono, ink-red accent)
 │       └── pages/
 │           ├── index.astro            # landing
@@ -123,7 +128,8 @@ Pinned versions — don't drift without explicit instruction:
 │   ├── astro.config.mjs
 │   ├── package.json                   # @fluxtube/dashboard-web
 │   ├── vitest.config.ts               # happy-dom component tests for the islands
-│   ├── src/                           # pages, Preact islands, Service Binding calls
+│   ├── public/fonts/                  # OFL texts served next to the self-hosted fonts
+│   ├── src/                           # pages, Preact islands (mapping editor with per-row Skip Shorts toggle), Service Binding calls
 │   └── test/
 └── workers/
     ├── sync/
@@ -147,12 +153,13 @@ Pinned versions — don't drift without explicit instruction:
     │   │   ├── config.ts              # mapping parse, extractVideo
     │   │   ├── crypto.ts              # AES-GCM decrypt (shared shape with dashboard)
     │   │   ├── repos/                 # D1 repository modules (mappings, config, miniflux_instances, ...)
-    │   │   ├── miniflux.ts, youtube.ts, state.ts
+    │   │   ├── miniflux.ts, youtube.ts, state.ts   # youtube.ts classifies 403s by error reason
+    │   │   ├── schedule.ts            # PASS2_EVERY_N_RUNS cadence (default 4) from the cron's scheduled time
     │   │   ├── heartbeat.ts
     │   │   ├── logger.ts, logsink.ts, metricsink.ts
     │   │   ├── globals.d.ts           # declare const VERSION (--define injected)
     │   │   └── types.ts
-    │   └── test/                      # vitest-pool-workers
+    │   └── test/                      # vitest + @cloudflare/vitest-plugin
     └── dashboard/
         ├── package.json               # @fluxtube/dashboard
         ├── tsconfig.json
@@ -165,7 +172,10 @@ Pinned versions — don't drift without explicit instruction:
             ├── auth/                  # WebAuthn ceremonies, session cookies, recovery code
             ├── routes/                # /api/* handlers (mappings, miniflux, youtube, backups, ...)
             ├── repos/                 # D1 repositories shared shape with sync
-            ├── metricsink.ts          # OTLP push for backup outcomes
+            ├── rotate_keys.ts         # all-or-nothing re-encryption under the current key
+            ├── logger.ts, logsink.ts  # same logger + Loki sink as sync, service="dashboard"
+            ├── request_log.ts         # per-request audit logger middleware
+            ├── metricsink.ts          # OTLP push for backup outcomes + build info
             └── globals.d.ts
 ```
 
@@ -179,7 +189,7 @@ Pinned versions — don't drift without explicit instruction:
 - **Logging**: One JSON line per significant event. Required fields: `ts`, `level`, `event`, `version`, `instance_id`. No `console.log` outside `logger.ts`.
 - **Versioning surface**: The build-time `VERSION` constant (declared in each Worker's `src/globals.d.ts`) is replaced by wrangler `--define VERSION:'"X.Y.Z"'` at deploy. It stamps every log line, Loki stream label, and OTLP `service.version` resource attribute.
 - **Instance surface**: `INSTANCE_ID` is a plain_text binding on both Workers (set by Terraform from `var.instance_id`). It labels every log line + metric so a single Grafana stack can host multiple FluxTube instances.
-- **Testing**: Vitest with `@cloudflare/vitest-pool-workers`. Mock `fetch` via `vi.stubGlobal`. No live network calls in CI.
+- **Testing**: Vitest with `@cloudflare/vitest-plugin` (Workers) or happy-dom (dashboard islands). Mock `fetch` via `vi.stubGlobal`. No live network calls in CI.
 - **No `any`**. Use `unknown` for external JSON, narrow with type guards.
 - **Terraform**: `terraform fmt -recursive` clean at all times. CI enforces.
 - **No real identifiers in tracked files**: D1 UUID + R2 bucket name in both `wrangler.toml`s are placeholders; Terraform sets the real bindings. No backend bucket name, no account ID, no real instance URL anywhere committed.
@@ -193,7 +203,7 @@ Pinned versions — don't drift without explicit instruction:
 
 | Workflow              | Trigger                                       | What                                                                                                         |
 | --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `pr-checks.yml`       | PR                                            | typecheck + lint + test + audit across workspaces                                                            |
+| `pr-checks.yml`       | PR                                            | docs:check + format check + typecheck + lint + test + build + audit across workspaces                        |
 | `terraform-check.yml` | PR with `infrastructure/terraform/**` changes | `terraform fmt -check` + `validate` (no creds needed)                                                        |
 | `release-please.yml`  | push to main                                  | Maintains the release PR; on a release, fires `repository_dispatch` `deploy-release` at `DEPLOY_TARGET_REPO` |
 | `notify-deploy.yml`   | manual `workflow_dispatch` (tag)              | Re-sends the same dispatch for an existing tag                                                               |
@@ -213,6 +223,8 @@ Real account and resource IDs, Worker secrets, the deploy pipeline, the secrets 
 - **D1-managed vs env-managed config.** The sync Worker's `runtime_config.ts` checks for `config.config_mode = 'd1'` (written at first claim; migration `0003` backfills it) or, failing that, an `admin_passkey` row. The flag is what keeps a recovery wipe of `admin_passkey` from flipping sync back to env bindings. If D1-managed → all runtime config is read from D1 (one Miniflux instance — the API refuses a second, see #179 — encrypted YouTube token, per-mapping `skip_shorts`). If no → legacy `CATEGORY_PLAYLIST_MAPPING` + `MINIFLUX_*` env bindings still work (single-Miniflux). A claimed dashboard is D1-managed; the env-managed path exists for cold-start / recovery.
 - **Encryption at rest.** Every sensitive D1 column has a `_ct` / `_iv` / `_kv` triple. AES-GCM under a JSON keychain in the `D1_KEYCHAIN` Worker secret. Rotation: add the new version as `current` (keep the old one) on both Workers, then `POST /api/config/rotate-keys` or Settings → Encryption (all-or-nothing), then drop the old version. See `docs/encryption-keychain.md`.
 - **Cron triggers fire at most once per minute.** Sync default `*/30 * * * *`; backup default `15 4 * * *` (offset from the sync tick to avoid CPU contention).
+- **Quota is spent lazily.** Pass 1 loads each playlist's tracked entry ids from D1 once per run and checks entries in memory; it lists a playlist only when an unread entry is untracked. Pass 2 runs on every `PASS2_EVERY_N_RUNS`th scheduled run (default 4, every 2 h on `*/30`); manual `POST /sync` always runs it. Insert failures are classified by YouTube's error reason: quota and rate-limit reasons are fatal `quota_exhausted`, a full playlist (`PlaylistFullError`) skips the pair and leaves its entries unread, and only reasons about the video mark an entry read.
+- **Metrics.** Series keep a stable identity per Worker (`service.instance.id` is the Worker's name; `run_id` is on `target_info`). Sync points carry `trigger` (`scheduled` / `manual`); both Workers push `fluxtube_build_info`. A cron run that cannot load its config reports `outcome="fatal_config"`. Alert rules and the overview dashboard are in `docs/grafana/`; `docs/observability.md` lists them and the retired rule uids.
 - **No `playlistItems.delete` calls** — the user removes videos from the playlist manually; that's the signal Pass 2 listens for.
 
 ## Non-goals

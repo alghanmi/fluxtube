@@ -52,6 +52,7 @@ import { sessionCookieHeader, signSession } from '../auth/session';
 import { AdminPasskeyRepo } from '../repos/admin_passkey';
 import { ConfigRepo } from '../repos/config';
 import { WebauthnChallengeRepo } from '../repos/webauthn_challenges';
+import { logFor } from '../request_log';
 
 export interface WebauthnEnv {
   DB: D1Database;
@@ -72,6 +73,7 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
     // Gate: refuse if the instance is already claimed.
     const count = await new AdminPasskeyRepo(c.env.DB).count();
     if (count > 0) {
+      logFor(c.req.raw).warn('auth.passkey.register.fail', { reason: 'instance_already_claimed' });
       return c.json({ error: 'instance_already_claimed' }, 409);
     }
 
@@ -82,6 +84,7 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
     // needs no separate check — it requires the register challenge cookie,
     // which only this (gated) route mints.
     if (!(await claimAuthorized(c.req.raw, c.env, cfg.signingKey))) {
+      logFor(c.req.raw).warn('auth.passkey.register.fail', { reason: 'claim_not_authorized' });
       return c.json({ error: 'claim_not_authorized' }, 401);
     }
 
@@ -114,25 +117,29 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
   });
 
   app.post('/api/auth/passkey/register/finish', async (c) => {
+    const fail = (reason: string, status: FailStatus, extra?: Record<string, string>): Response => {
+      logFor(c.req.raw).warn('auth.passkey.register.fail', { reason });
+      return c.json({ error: reason, ...(extra ?? {}) }, status);
+    };
     const cfg = requireCryptoConfig(c.env);
-    if (!cfg.ok) return c.json({ error: cfg.error }, 500);
+    if (!cfg.ok) return fail(cfg.error, 500);
 
     // Guard the gate on the finish path too — a concurrent register that
     // sneaks past begin's check needs to still fail at finish.
     const repo = new AdminPasskeyRepo(c.env.DB);
     if ((await repo.count()) > 0) {
-      return c.json({ error: 'instance_already_claimed' }, 409);
+      return fail('instance_already_claimed', 409);
     }
 
     const cookieToken = readChallengeCookie(c.req.raw);
     const challenge = await verifyChallenge(cookieToken, cfg.signingKey, 'register');
-    if (!challenge) return c.json({ error: 'challenge_missing_or_expired' }, 400);
+    if (!challenge) return fail('challenge_missing_or_expired', 400);
 
     let body: RegistrationResponseJSON;
     try {
       body = (await c.req.json()) as RegistrationResponseJSON;
     } catch {
-      return c.json({ error: 'invalid_json' }, 400);
+      return fail('invalid_json', 400);
     }
 
     let verification;
@@ -145,19 +152,17 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
         requireUserVerification: true,
       });
     } catch (err) {
-      return c.json(
-        {
-          error: 'registration_verification_failed',
-          message: err instanceof Error ? err.message : String(err),
-        },
-        400,
-      );
+      // The library's message is returned to the caller but not logged:
+      // it can quote the expected and received challenges.
+      return fail('registration_verification_failed', 400, {
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
     if (!verification.verified || !verification.registrationInfo) {
-      return c.json({ error: 'registration_not_verified' }, 400);
+      return fail('registration_not_verified', 400);
     }
     if (!(await consumeChallenge(c.env.DB, 'register', challenge))) {
-      return c.json({ error: 'challenge_already_used' }, 400);
+      return fail('challenge_already_used', 400);
     }
 
     const {
@@ -192,6 +197,11 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
     // commas (Expires=Wed, 08 Jul...) so browsers read the joined header
     // as ONE Set-Cookie and only honor the first cookie in the concat.
     // Silent session-cookie loss; login loops back to /login.
+    // The recovery code is in the response body only; never log it.
+    logFor(c.req.raw).warn('auth.passkey.register.ok', {
+      credential_backed_up: credentialBackedUp ?? false,
+    });
+
     const headers = new Headers({ 'Content-Type': 'application/json' });
     headers.append('Set-Cookie', clearChallengeCookieHeader());
     headers.append('Set-Cookie', clearClaimCookieHeader());
@@ -242,23 +252,27 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
   });
 
   app.post('/api/auth/passkey/authenticate/finish', async (c) => {
+    const fail = (reason: string, status: FailStatus, extra?: Record<string, string>): Response => {
+      logFor(c.req.raw).warn('auth.passkey.authenticate.fail', { reason });
+      return c.json({ error: reason, ...(extra ?? {}) }, status);
+    };
     const cfg = requireCryptoConfig(c.env);
-    if (!cfg.ok) return c.json({ error: cfg.error }, 500);
+    if (!cfg.ok) return fail(cfg.error, 500);
 
     const cookieToken = readChallengeCookie(c.req.raw);
     const challenge = await verifyChallenge(cookieToken, cfg.signingKey, 'authenticate');
-    if (!challenge) return c.json({ error: 'challenge_missing_or_expired' }, 400);
+    if (!challenge) return fail('challenge_missing_or_expired', 400);
 
     let body: AuthenticationResponseJSON;
     try {
       body = (await c.req.json()) as AuthenticationResponseJSON;
     } catch {
-      return c.json({ error: 'invalid_json' }, 400);
+      return fail('invalid_json', 400);
     }
 
     const repo = new AdminPasskeyRepo(c.env.DB);
     const stored = await repo.get(body.id);
-    if (!stored) return c.json({ error: 'unknown_credential' }, 404);
+    if (!stored) return fail('unknown_credential', 404);
 
     let verification;
     try {
@@ -275,19 +289,17 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
         requireUserVerification: true,
       });
     } catch (err) {
-      return c.json(
-        {
-          error: 'authentication_verification_failed',
-          message: err instanceof Error ? err.message : String(err),
-        },
-        400,
-      );
+      // The library's message is returned to the caller but not logged:
+      // it can quote the expected and received challenges.
+      return fail('authentication_verification_failed', 400, {
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
     if (!verification.verified) {
-      return c.json({ error: 'authentication_not_verified' }, 400);
+      return fail('authentication_not_verified', 400);
     }
     if (!(await consumeChallenge(c.env.DB, 'authenticate', challenge))) {
-      return c.json({ error: 'challenge_already_used' }, 400);
+      return fail('challenge_already_used', 400);
     }
 
     // Record the new counter. For authenticators that count (most hardware
@@ -304,6 +316,8 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
       cfg.signingKey,
     );
 
+    logFor(c.req.raw).info('auth.passkey.authenticate.ok');
+
     // Two separate Set-Cookie headers — see register/finish for why joining
     // with ", " is a silent trap.
     const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -318,6 +332,9 @@ export function attachWebauthnRoutes(app: Hono<{ Bindings: WebauthnEnv }>): void
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────
+
+/** Statuses a ceremony's /finish route answers a refusal with. */
+type FailStatus = 400 | 404 | 409 | 500;
 
 // Minimal WebAuthn transport union we care about — matches the strings the
 // browser sends via `getTransports()`. Kept local so we don't pull in the
