@@ -1,3 +1,3 @@
-Contact: mailto:alghanmi@gmail.com
+Contact: mailto:security@forklabs.cc
 Preferred-Languages: en
 Canonical: https://fluxtube.forklabs.cc/.well-known/security.txt
