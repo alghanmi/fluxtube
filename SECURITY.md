@@ -4,7 +4,7 @@
 
 Please do not open a public GitHub issue for security vulnerabilities.
 
-To report a vulnerability, email **alghanmi@gmail.com** with:
+To report a vulnerability, email **security@forklabs.cc** with:
 
 - A description of the vulnerability
 - Steps to reproduce
