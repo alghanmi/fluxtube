@@ -12,6 +12,9 @@ import type { YouTubeClient } from './youtube';
 import type { QueueState } from './state';
 import type { Logger } from './logger';
 
+/** Entries marked read per request when a whole playlist is retired. */
+const MARK_READ_BATCH = 100;
+
 export interface SyncDeps {
   miniflux: MinifluxClient;
   youtube: YouTubeClient;
@@ -414,6 +417,10 @@ export async function runSync(
   counts.pass2_ran = runPass2;
   const trackedPlaylistIds = runPass2 ? await state.allPlaylistIds() : [];
 
+  const mappedPlaylistIds = new Set(mapping.map((p) => p.playlistId));
+  // Unmapped tracked playlists that returned 404; handled after the loop.
+  const missingUnmapped: string[] = [];
+
   for (const playlistId of trackedPlaylistIds) {
     let playlistItems: PlaylistItemRef[];
     try {
@@ -433,10 +440,14 @@ export async function runSync(
       // Other quota / auth Fatal reasons still propagate — those aren't
       // per-playlist.
       if (err instanceof PlaylistListError && err.status === 404) {
+        if (!mappedPlaylistIds.has(playlistId)) {
+          missingUnmapped.push(playlistId);
+          continue;
+        }
         logger.warn('pass2_playlist_missing', {
           playlist_id: playlistId,
           status: err.status,
-          hint: 'Playlist returned 404: deleted, or left over from a prior config. If it is gone for good, clean the D1 queue rows for this playlist.',
+          hint: 'A mapped playlist returned 404. If you deleted it, remove its mapping: the next Pass 2 then marks its entries read and drops its rows.',
         });
         counts.pairs_skipped++;
         continue;
@@ -451,7 +462,7 @@ export async function runSync(
       counts.pairs_skipped++;
       continue;
     }
-    const currentVideoIds = new Set(playlistItems.map((it) => it.videoId));
+    let currentVideoIds = new Set(playlistItems.map((it) => it.videoId));
 
     let tracked: Awaited<ReturnType<QueueState['rowsForPlaylist']>>;
     try {
@@ -465,6 +476,39 @@ export async function runSync(
       continue;
     }
     counts.tracked_rows[playlistId] = tracked.length;
+
+    // A removal is final: the entry is marked read and its row deleted. So
+    // never act on one listing alone, which YouTube can return short or empty
+    // with a 200. List again and treat as removed only what both lack.
+    const missing = tracked.filter((row) => !currentVideoIds.has(row.youtubeVideoId));
+    if (missing.length > 0) {
+      let second: PlaylistItemRef[];
+      try {
+        second = await youtube.listPlaylistItems(playlistId);
+      } catch (err) {
+        if (err instanceof FatalError && err.reason !== 'playlist_list_failed') throw err;
+        logger.error('youtube_list_playlist_failed', {
+          playlist_id: playlistId,
+          phase: 'pass2_confirm',
+          ...(err instanceof PlaylistListError ? { status: err.status } : {}),
+          error: errMsg(err),
+        });
+        counts.pairs_skipped++;
+        continue;
+      }
+      const secondIds = new Set(second.map((it) => it.videoId));
+      const reappeared = missing.filter((row) => secondIds.has(row.youtubeVideoId)).length;
+      if (reappeared > 0) {
+        logger.warn('pass2_listing_incomplete', {
+          playlist_id: playlistId,
+          first_items: playlistItems.length,
+          second_items: second.length,
+          reappeared,
+        });
+      }
+      if (second.length > playlistItems.length) playlistCache.set(playlistId, second);
+      currentVideoIds = new Set([...currentVideoIds, ...secondIds]);
+    }
 
     for (const row of tracked) {
       if (currentVideoIds.has(row.youtubeVideoId)) continue;
@@ -517,6 +561,40 @@ export async function runSync(
           error: errMsg(err),
         });
       }
+    }
+  }
+
+  // ── Deleted playlists ─────────────────────────────────────────────────────
+  // A tracked playlist existed when its rows were written, so a 404 on one that
+  // is no longer mapped means the user deleted it: every video in it is removed.
+  // Act only if another playlist listed fine this run, so a YouTube account
+  // that lost access to everything is not mistaken for deleted playlists.
+  for (const playlistId of missingUnmapped) {
+    if (playlistCache.size === 0) {
+      logger.warn('pass2_playlist_missing', {
+        playlist_id: playlistId,
+        status: 404,
+        hint: 'No other playlist could be listed this run, so this 404 is not treated as a deletion.',
+      });
+      counts.pairs_skipped++;
+      continue;
+    }
+    try {
+      // Same order as above: mark read first, so a failure leaves the rows and
+      // the next Pass 2 retries. Miniflux ignores ids it no longer has.
+      const entryIds = await state.entryIdsOnlyInPlaylist(playlistId);
+      for (let i = 0; i < entryIds.length; i += MARK_READ_BATCH) {
+        await miniflux.markRead(entryIds.slice(i, i + MARK_READ_BATCH));
+      }
+      await state.deletePlaylist(playlistId);
+      counts.marked_read += entryIds.length;
+      logger.info('pass2_playlist_retired', {
+        playlist_id: playlistId,
+        marked_read: entryIds.length,
+      });
+    } catch (err) {
+      counts.removal_errors++;
+      logger.error('playlist_retire_failed', { playlist_id: playlistId, error: errMsg(err) });
     }
   }
 

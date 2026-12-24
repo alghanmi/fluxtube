@@ -4,7 +4,12 @@ import { createLogger } from '../src/logger';
 import type { LogEntry, LogSink } from '../src/logsink';
 import { QueueState } from '../src/state';
 import { runSync } from '../src/sync';
-import { FatalError, MinifluxEntryNotFoundError, VideoUnavailableError } from '../src/types';
+import {
+  FatalError,
+  MinifluxEntryNotFoundError,
+  PlaylistListError,
+  VideoUnavailableError,
+} from '../src/types';
 import type {
   CategoryPlaylistMapping,
   MinifluxCategory,
@@ -832,6 +837,160 @@ describe('runSync — Pass 2: detect removals', () => {
     expect(miniflux.markRead).toHaveBeenCalledWith([200]);
     // PLstale row is untouched (Pass 2 skipped it entirely).
     expect(await state.exists(300, 'PLstale')).toBe(true);
+  });
+});
+
+describe('runSync — Pass 2: listings that cannot be trusted', () => {
+  const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
+  const noUnread = { categories: [{ id: 1, title: 'X' }], unreadByCategory: { 1: [] } };
+  const item = (n: number): PlaylistItemRef => ({
+    playlistItemId: `PI${n}`,
+    videoId: `video${String(n).padStart(6, '0')}`,
+  });
+  const track = async (state: QueueState, n: number, playlistId: string): Promise<void> =>
+    state.insert({
+      minifluxEntryId: n,
+      youtubeVideoId: item(n).videoId,
+      youtubePlaylistId: playlistId,
+      playlistItemId: `PI${n}`,
+      addedAt: 1,
+    });
+
+  it('an empty listing followed by a full one removes nothing', async () => {
+    const { client: miniflux, marked } = fakeMiniflux(noUnread);
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [item(1), item(2)] } });
+    vi.mocked(youtube.listPlaylistItems).mockResolvedValueOnce([]);
+    const state = new QueueState(db);
+    await track(state, 1, 'PLa');
+    await track(state, 2, 'PLa');
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(marked).toEqual([]);
+    expect(await state.rowsForPlaylist('PLa')).toHaveLength(2);
+    expect(summary.playlist_items).toEqual({ PLa: 2 });
+  });
+
+  it('a short listing removes only what both listings lack', async () => {
+    const { client: miniflux, marked } = fakeMiniflux(noUnread);
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [item(1), item(2)] } });
+    vi.mocked(youtube.listPlaylistItems).mockResolvedValueOnce([item(1)]);
+    const state = new QueueState(db);
+    for (const n of [1, 2, 3]) await track(state, n, 'PLa');
+
+    await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(marked).toEqual([3]);
+    expect(await state.entryIdsForPlaylist('PLa')).toEqual(new Set([1, 2]));
+  });
+
+  it('two empty listings mark everything read', async () => {
+    const { client: miniflux, marked } = fakeMiniflux(noUnread);
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [] } });
+    const state = new QueueState(db);
+    await track(state, 1, 'PLa');
+    await track(state, 2, 'PLa');
+
+    await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(marked.sort()).toEqual([1, 2]);
+    expect(await state.rowsForPlaylist('PLa')).toEqual([]);
+    expect(youtube.listPlaylistItems).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed confirmation leaves the playlist for the next run', async () => {
+    const { client: miniflux, marked } = fakeMiniflux(noUnread);
+    const { client: youtube } = fakeYouTube({ initialItems: { PLa: [] } });
+    vi.mocked(youtube.listPlaylistItems)
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new PlaylistListError('PLa', 503, 'simulated 503'));
+    const state = new QueueState(db);
+    await track(state, 1, 'PLa');
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(marked).toEqual([]);
+    expect(await state.exists(1, 'PLa')).toBe(true);
+    expect(summary.pairs_skipped).toBe(1);
+  });
+
+  const gone = (id: string, status = 404): Map<string, FatalError> =>
+    new Map([[id, new PlaylistListError(id, status, `simulated ${status}`)]]);
+
+  it('a deleted, unmapped playlist has its entries marked read and its rows dropped', async () => {
+    const { client: miniflux, marked } = fakeMiniflux(noUnread);
+    const { client: youtube } = fakeYouTube({
+      initialItems: { PLa: [item(500)] },
+      listFatalByPlaylist: gone('PLgone'),
+    });
+    const state = new QueueState(db);
+    await track(state, 500, 'PLa');
+    await track(state, 500, 'PLgone'); // still in PLa, so it must stay unread
+    for (let n = 1; n <= 101; n++) await track(state, n, 'PLgone');
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(marked).toHaveLength(101);
+    expect(marked).not.toContain(500);
+    expect(miniflux.markRead).toHaveBeenCalledTimes(2);
+    expect(await state.allPlaylistIds()).toEqual(['PLa']);
+    expect(summary.pairs_skipped).toBe(0);
+    expect(summary.marked_read).toBe(101);
+  });
+
+  it('keeps the rows of a 404 playlist that is still mapped', async () => {
+    const { client: miniflux, marked } = fakeMiniflux(noUnread);
+    const { client: youtube } = fakeYouTube({
+      initialItems: { PLb: [item(2)] },
+      listFatalByPlaylist: gone('PLa'),
+    });
+    const state = new QueueState(db);
+    await track(state, 1, 'PLa');
+    await track(state, 2, 'PLb');
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(marked).toEqual([]);
+    expect(await state.exists(1, 'PLa')).toBe(true);
+    expect(summary.pairs_skipped).toBe(1);
+  });
+
+  it('keeps the rows when no other playlist listed, or the error is not a 404', async () => {
+    const cases: [number, Record<string, PlaylistItemRef[]>][] = [
+      [404, {}],
+      [503, { PLa: [item(2)] }],
+    ];
+    for (const [status, items] of cases) {
+      const { client: miniflux, marked } = fakeMiniflux(noUnread);
+      const { client: youtube } = fakeYouTube({
+        initialItems: items,
+        listFatalByPlaylist: gone('PLgone', status),
+      });
+      const state = new QueueState(db);
+      await track(state, 1, 'PLgone');
+      if (status === 503) await track(state, 2, 'PLa');
+
+      await runSync(mapping, { miniflux, youtube, state, logger });
+
+      expect(marked).toEqual([]);
+      expect(await state.exists(1, 'PLgone')).toBe(true);
+    }
+  });
+
+  it('keeps the rows of a deleted playlist when Miniflux fails', async () => {
+    const { client: miniflux } = fakeMiniflux({ ...noUnread, markReadFails: new Set([1]) });
+    const { client: youtube } = fakeYouTube({
+      initialItems: { PLa: [item(2)] },
+      listFatalByPlaylist: gone('PLgone'),
+    });
+    const state = new QueueState(db);
+    await track(state, 1, 'PLgone');
+    await track(state, 2, 'PLa');
+
+    const summary = await runSync(mapping, { miniflux, youtube, state, logger });
+
+    expect(await state.exists(1, 'PLgone')).toBe(true);
+    expect(summary.removal_errors).toBe(1);
   });
 });
 

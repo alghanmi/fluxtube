@@ -20,7 +20,7 @@ This README is the manual: local development, every root script, and how to depl
 On each cron tick (every 30 minutes by default):
 
 1. **Pass 1, add.** For each configured `(category, playlist)` pair, fetch the unread Miniflux entries. For every YouTube video that is not already in the playlist, call `playlistItems.insert` and record a row in D1.
-2. **Pass 2, remove.** For each tracked row, check whether the video is still in its playlist. If you have removed it, mark the Miniflux entry read and delete the D1 row.
+2. **Pass 2, remove.** For each tracked row, check whether the video is still in its playlist. If you have removed it, mark the Miniflux entry read and delete the D1 row. A removal counts only when two listings in a row agree. To retire a whole playlist, remove its mapping, then delete it on YouTube: the next Pass 2 marks its remaining entries read.
 
 Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothing could be added, the listing is skipped to save quota. If YouTube reports a playlist full (5,000 items), its entries stay unread until you make room, and no entry is ever marked read because of a quota or rate-limit refusal. Pass 2 runs on every 4th scheduled run by default: on the default `*/30` schedule, a video you removed is noticed within 2 hours, for about a quarter of the list quota running it every run would cost. The `pass2_every_n_runs` Terraform input (the `PASS2_EVERY_N_RUNS` binding) sets N; `1` runs Pass 2 on every run. A manual `POST /sync` always runs Pass 2.
 

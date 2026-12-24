@@ -104,6 +104,27 @@ export class QueueState {
     return row !== null;
   }
 
+  /** Entry ids tracked in this playlist and in no other. */
+  async entryIdsOnlyInPlaylist(youtubePlaylistId: string): Promise<number[]> {
+    const result = await this.db
+      .prepare(
+        `SELECT q.miniflux_entry_id FROM queue q
+         WHERE q.youtube_playlist_id = ?1 AND NOT EXISTS (
+           SELECT 1 FROM queue o
+           WHERE o.miniflux_entry_id = q.miniflux_entry_id AND o.youtube_playlist_id != ?1)`,
+      )
+      .bind(youtubePlaylistId)
+      .all<{ miniflux_entry_id: number }>();
+    return (result.results ?? []).map((r) => r.miniflux_entry_id);
+  }
+
+  async deletePlaylist(youtubePlaylistId: string): Promise<void> {
+    await this.db
+      .prepare('DELETE FROM queue WHERE youtube_playlist_id = ?')
+      .bind(youtubePlaylistId)
+      .run();
+  }
+
   async allPlaylistIds(): Promise<string[]> {
     const result = await this.db
       .prepare('SELECT DISTINCT youtube_playlist_id FROM queue')
