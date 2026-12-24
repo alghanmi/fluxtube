@@ -25,6 +25,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import * as api from '../lib/api';
 import { TubeIcon } from './icon/TubeIcon';
+import { SyncNow } from './SyncNow';
 
 interface Row {
   key: string; // stable client-side id
@@ -287,6 +288,18 @@ export function MappingEditor(): preact.JSX.Element {
       )}
       {ytError && (
         <div class="me-banner me-banner--err">Couldn't list YouTube playlists: {ytError}</div>
+      )}
+
+      {(JSON.parse(initial) as Array<{ r: unknown[] }>).some((g) => g.r.length > 0) && (
+        <SyncNow
+          blockedBy={
+            ytConnected === false
+              ? 'Connect YouTube before running a sync.'
+              : dirty || saveState === 'pending'
+                ? 'Save or discard your changes first. A sync uses the saved mappings.'
+                : null
+          }
+        />
       )}
 
       {groups.length === 0 && (
