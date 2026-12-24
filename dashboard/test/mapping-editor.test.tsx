@@ -30,17 +30,33 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+const SUMMARY = {
+  added: 1,
+  marked_read: 2,
+  entry_errors: 0,
+  removal_errors: 0,
+  pairs_skipped: 0,
+};
+
 describe('MappingEditor', () => {
   let root: HTMLElement;
   let saves: Saved[];
+  let syncs: string[];
+  let syncResponse: () => Promise<Response>;
 
   beforeEach(() => {
     saves = [];
+    syncs = [];
+    syncResponse = async () => json({ status: 'completed', summary: SUMMARY });
     window.sessionStorage.setItem('fluxtube:me-warmed', '1');
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.startsWith('/api/sync/trigger')) {
+          syncs.push(`${init?.method ?? 'GET'} ${url}`);
+          return syncResponse();
+        }
         if (url === '/api/mappings' && init?.method === 'PUT') {
           saves.push(JSON.parse(String(init.body)) as Saved);
           return json({ instances: [INSTANCE] });
@@ -193,5 +209,72 @@ describe('MappingEditor', () => {
         skipShorts: true,
       },
     ]);
+  });
+
+  function syncButton(): HTMLButtonElement {
+    const button = root.querySelector<HTMLButtonElement>('.sn button');
+    if (!button) throw new Error('Sync now button not found');
+    return button;
+  }
+
+  async function clickSync(): Promise<void> {
+    await act(() => syncButton().click());
+    await settle();
+  }
+
+  it('Sync now runs one sync at a time, waits for it and reports the result', async () => {
+    let finish: (r: Response) => void = () => undefined;
+    syncResponse = () => new Promise<Response>((resolve) => (finish = resolve));
+    await mount();
+    expect(syncButton().textContent).toBe('Sync now');
+
+    await clickSync();
+    expect(syncButton().disabled).toBe(true);
+    expect(syncButton().textContent).toBe('Syncing…');
+    await clickSync();
+    expect(syncs).toEqual(['POST /api/sync/trigger?wait=1']);
+
+    finish(json({ status: 'completed', summary: SUMMARY }));
+    await settle();
+    expect(syncButton().disabled).toBe(false);
+    expect(root.querySelector('.sn-result')?.textContent).toBe(
+      'Sync finished. 1 video added, 2 entries marked read.',
+    );
+  });
+
+  it('Sync now says what a partial run left for later', async () => {
+    syncResponse = async () =>
+      json({ summary: { ...SUMMARY, entry_errors: 3, removal_errors: 1, pairs_skipped: 1 } });
+    await mount();
+    await clickSync();
+    const text = root.querySelector('.sn-result')?.textContent;
+    expect(text).toContain('3 videos could not be added');
+    expect(text).toContain('1 removal could not be processed');
+    expect(text).toContain('1 mapping or playlist was skipped');
+  });
+
+  it('Sync now explains a failed run', async () => {
+    const cases: [() => Promise<Response>, string][] = [
+      [async () => json({ status: 'failed', reason: 'quota_exhausted' }, 500), 'daily quota'],
+      [async () => json({ status: 'failed', reason: 'invalid_grant' }, 500), 'Reconnect YouTube'],
+      [async () => json({ error: 'sync_binding_not_configured' }, 503), 'sync_binding'],
+      [async () => json({ error: 'unauthorized' }, 401), 'Sign in again'],
+      [async () => Promise.reject(new TypeError('network')), 'connection closed'],
+    ];
+    await mount();
+    for (const [response, expected] of cases) {
+      syncResponse = response;
+      await clickSync();
+      expect(root.querySelector('.sn-result .bp-error')?.textContent).toContain(expected);
+      expect(syncButton().disabled).toBe(false);
+    }
+  });
+
+  it('Sync now is blocked while there are unsaved changes', async () => {
+    await mount();
+    await act(() => root.querySelector<HTMLInputElement>('.me-row-shorts input')?.click());
+    await settle();
+    expect(syncButton().disabled).toBe(true);
+    expect(root.querySelector('.sn')?.textContent).toContain('Save or discard your changes first');
   });
 });

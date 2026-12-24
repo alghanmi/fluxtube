@@ -26,6 +26,8 @@ Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothi
 
 Each mapping can skip YouTube Shorts: Pass 1 marks a Short read in Miniflux instead of adding it. Shorts are detected from `/shorts/` links only; a Short linked as a normal watch URL is still added. In the dashboard, the **Skip Shorts** toggle sits on each mapping row (and in the row's edit card); like any mapping edit, it takes effect when you press **Save changes**.
 
+The dashboard's Mappings page has a **Sync now** button. It runs both passes at once and shows how many videos were added and entries marked read.
+
 Which videos reach a playlist is otherwise decided in Miniflux, by categories and feed filter rules. [`docs/miniflux-filtering.md`](./docs/miniflux-filtering.md) is the guide: dropping a series, splitting one channel across two playlists, and moving feeds without flooding a playlist.
 
 Pass 1 only adds and Pass 2 only removes. FluxTube never deletes from a playlist: you removing a video is the signal. [`docs/architecture.md`](./docs/architecture.md) covers the algorithm, the quota budget, dual-mode config, encryption at rest and backups.

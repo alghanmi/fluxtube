@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/alghanmi/fluxtube/compare/v1.3.2...v1.4.0) (2026-12-24)
+
+
+### Features
+
+* **dashboard:** add a Sync now button to the mappings page ([#276](https://github.com/alghanmi/fluxtube/issues/276)) ([4136880](https://github.com/alghanmi/fluxtube/commit/4136880e7cea891d37eb4a80105a8bc2943bf2be))
+
 ## [1.3.2](https://github.com/alghanmi/fluxtube/compare/v1.3.1...v1.3.2) (2026-12-24)
 
 
