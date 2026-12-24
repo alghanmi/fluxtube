@@ -40,7 +40,7 @@ resource "cloudflare_pages_project" "dashboard" {
 
       services = {
         DASHBOARD = {
-          service     = cloudflare_workers_script.dashboard.script_name
+          service     = cloudflare_worker.dashboard.name
           environment = "production"
         }
       }
@@ -51,7 +51,7 @@ resource "cloudflare_pages_project" "dashboard" {
 
       services = {
         DASHBOARD = {
-          service     = cloudflare_workers_script.dashboard.script_name
+          service     = cloudflare_worker.dashboard.name
           environment = "production"
         }
       }

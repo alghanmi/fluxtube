@@ -21,7 +21,7 @@ Three checks, all optional but recommended:
 | `FluxTube — YouTube Auth`  | `HEARTBEAT_URL_AUTH`  | `invalid_grant` `FatalError` only: the refresh token was revoked or is otherwise no longer accepted. Configure as "Simple" with no expected period (manual pings only).                                                                                           |
 | `FluxTube — YouTube Quota` | `HEARTBEAT_URL_QUOTA` | `quota_exhausted` `FatalError` only. Same configuration as the Auth check.                                                                                                                                                                                        |
 
-Set all three as **Worker secrets** on the sync Worker (`wrangler secret put HEARTBEAT_URL --name <sync worker>`, and so on). A ping URL is a capability: whoever holds it can ping the check, keeping a dead cron looking healthy or raising false alarms. The module's `heartbeat_url*` inputs still work, but they become `plain_text` bindings, which Terraform stores in state; leave them unset, because a secret and a binding cannot share a name. Each check is a no-op when its URL is absent.
+Set all three as **Worker secrets** on the sync Worker (`wrangler secret put HEARTBEAT_URL --name <sync worker>`, and so on). A ping URL is a capability: whoever holds it can ping the check, keeping a dead cron looking healthy or raising false alarms. Don't also pass one with `--var`: a secret and a var cannot share a name. Each check is a no-op when its URL is absent.
 
 ### Why three checks instead of one?
 
@@ -49,7 +49,7 @@ The sync Worker ships one stream per run. The dashboard Worker ships one stream 
 
 1. Grafana Cloud → My Account → Loki → copy the URL and User ID.
 2. Generate an API token: Account → Access Policies → Add token. Scope: `logs:write`. Save the value.
-3. Push the URL + USER as plain_text bindings via Terraform (`TF_VAR_grafana_loki_url`, `TF_VAR_grafana_loki_user`), and the TOKEN as a Worker secret via `wrangler secret put GRAFANA_LOKI_TOKEN`. How you set them is up to your deployment.
+3. Pass the URL + USER with `wrangler deploy --var` (`GRAFANA_LOKI_URL`, `GRAFANA_LOKI_USER`), and the TOKEN as a Worker secret via `wrangler secret put GRAFANA_LOKI_TOKEN`. How you set them is up to your deployment.
 4. Wait for the next cron tick. Open Grafana → Explore → datasource = your Loki → run `{app="fluxtube"}`.
 
 ### Labels
@@ -183,7 +183,7 @@ Missing any of the three → the `OtlpMetricsSink` is not constructed and behavi
 
 1. **Capture endpoint details.** Grafana Cloud → My Account → OpenTelemetry tile. Note the **OpenTelemetry Endpoint URL** and the **Instance ID** (numeric).
 2. **Create the access policy + token.** Security → Access Policies → Add policy `fluxtube-metrics-write`, scope `metrics:write` only. Add a token under it. Save the token.
-3. Push the URL + USER as plain_text bindings via Terraform and the TOKEN as a Worker secret via `wrangler secret put GRAFANA_OTLP_TOKEN`. The exact flow depends on your operator setup.
+3. Pass the URL + USER with `wrangler deploy --var` (`GRAFANA_OTLP_URL`, `GRAFANA_OTLP_USER`) and the TOKEN as a Worker secret via `wrangler secret put GRAFANA_OTLP_TOKEN`. The exact flow depends on your operator setup.
 4. Trigger a sync (via `POST /sync` with your `MANUAL_TRIGGER_TOKEN`). Within ~30 seconds, Grafana → Explore → Prometheus datasource → query `fluxtube_items_added` should return a point.
 
 ### Metrics reference
