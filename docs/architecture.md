@@ -320,7 +320,7 @@ See `docs/observability.md` for query examples.
 
 ## Cron + manual trigger split
 
-The `scheduled` handler is the production driver: every 30 minutes, Cloudflare Cron Triggers fires it. The `fetch` handler exists for operator actions (`POST /sync`, `GET /audit`), with Bearer auth; the dashboard Worker's `POST /api/sync/trigger` reaches it over the Service Binding.
+The `scheduled` handler is the production driver: every 30 minutes, Cloudflare Cron Triggers fires it. The `fetch` handler exists for operator actions (`POST /sync`, `GET /audit`), with Bearer auth; the dashboard Worker's `POST /api/sync/trigger` reaches it over the Service Binding. The dashboard's **Sync now** button calls it with `?wait=1`, so the run finishes inside the request and the page shows its summary. Without `wait`, the run continues after the 202 in `waitUntil`, which Cloudflare cuts off 30 seconds after the response.
 
 Critical separation: the **`fetch` handler does not ping Healthchecks**. The dead-man's switch is exclusively the cron's signal. Pinging it from a manual call would mask a stuck schedule.
 

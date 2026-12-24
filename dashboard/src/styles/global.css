@@ -1071,6 +1071,23 @@ button.danger:hover {
   }
 }
 
+.sn {
+  margin-bottom: var(--space-8);
+}
+
+.sn .bp-run:disabled:not(.bp-run--pending) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sn-result {
+  grid-column: 1 / -1;
+}
+
+.sn-result:empty {
+  display: none;
+}
+
 .bp-error,
 .bp-load-error {
   display: inline-flex;

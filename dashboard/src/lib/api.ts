@@ -276,8 +276,19 @@ export async function rotateKeys(): Promise<RotateKeysResult> {
 
 // ─── Sync trigger ───────────────────────────────────────────────────────
 
-export async function triggerSync(): Promise<unknown> {
-  return await req('/api/sync/trigger', { method: 'POST' });
+/** The parts of the sync Worker's run summary the UI shows. */
+export interface SyncSummary {
+  added: number;
+  marked_read: number;
+  entry_errors: number;
+  removal_errors: number;
+  pairs_skipped: number;
+}
+
+/** Run a full sync and wait for its summary. */
+export async function syncNow(): Promise<SyncSummary> {
+  const r = await req<{ summary: SyncSummary }>('/api/sync/trigger?wait=1', { method: 'POST' });
+  return r.summary;
 }
 
 // ─── Backups ───────────────────────────────────────────────────────────

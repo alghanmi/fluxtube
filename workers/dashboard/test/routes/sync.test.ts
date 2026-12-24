@@ -111,6 +111,28 @@ describe('POST /api/sync/trigger', () => {
     expect(new URL(forwarded.url).pathname).toBe('/sync');
   });
 
+  it('passes on ?wait=1, and nothing else from the query', async () => {
+    for (const [query, forwardedSearch] of [
+      ['', ''],
+      ['?wait=1', '?wait=1'],
+      ['?wait=1&x=2', '?wait=1'],
+      ['?wait=yes', ''],
+    ]) {
+      const { fetcher, lastRequest } = stubFetcher(new Response('{}', { status: 200 }));
+      await app.fetch(
+        new Request(`http://d.test/api/sync/trigger${query}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${BEARER_TOKEN}` },
+        }),
+        testEnv({ SYNC: fetcher }),
+        {} as ExecutionContext,
+      );
+      const forwarded = lastRequest();
+      if (!forwarded) throw new Error('sync fetcher was not invoked');
+      expect(new URL(forwarded.url).search).toBe(forwardedSearch);
+    }
+  });
+
   it('passes through non-200 responses from the sync worker', async () => {
     const { fetcher } = stubFetcher(
       new Response(JSON.stringify({ error: 'nope' }), { status: 500 }),

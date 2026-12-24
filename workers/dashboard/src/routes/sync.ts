@@ -9,6 +9,9 @@
 // bearer-authed callers get their token replaced with the canonical value
 // rather than trusting the client's echo.
 //
+// `?wait=1` is passed on: the sync Worker then answers with the run summary
+// once the run has finished, instead of a 202 at the start.
+//
 // The SYNC service binding is declared in wrangler.toml and pointed at the
 // real sync Worker at deploy time. It stays optional at the type level: a
 // deployment without it gets a 503 with a clear error.
@@ -34,7 +37,8 @@ export function attachSyncRoutes(app: Hono<{ Bindings: SyncEnv }>): void {
       return c.json({ error: 'sync_bearer_not_configured' }, 503);
     }
 
-    const upstream = await c.env.SYNC.fetch('https://sync/sync', {
+    const wait = c.req.query('wait') === '1';
+    const upstream = await c.env.SYNC.fetch(`https://sync/sync${wait ? '?wait=1' : ''}`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${c.env.MANUAL_TRIGGER_TOKEN}`,
