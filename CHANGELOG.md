@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.1](https://github.com/alghanmi/fluxtube/compare/v1.4.0...v1.4.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **sync:** keep each run within Cloudflare's external request limit ([#280](https://github.com/alghanmi/fluxtube/issues/280)) ([b7fe6b1](https://github.com/alghanmi/fluxtube/commit/b7fe6b1e869a665093c540440a9250cd208e07e6)), refs [#278](https://github.com/alghanmi/fluxtube/issues/278)
+* **workers:** declare the full logging and preview settings in wrangler.toml ([#283](https://github.com/alghanmi/fluxtube/issues/283)) ([28b7092](https://github.com/alghanmi/fluxtube/commit/28b70928531ceb1341f7ee369bbaa328a659c224)), refs [#206](https://github.com/alghanmi/fluxtube/issues/206)
+
 ## [1.4.0](https://github.com/alghanmi/fluxtube/compare/v1.3.2...v1.4.0) (2026-12-24)
 
 
