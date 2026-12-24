@@ -28,6 +28,8 @@ Each mapping can skip YouTube Shorts: Pass 1 marks a Short read in Miniflux inst
 
 The dashboard's Mappings page has a **Sync now** button. It runs both passes at once and shows how many videos were added and entries marked read.
 
+Which videos reach a playlist is otherwise decided in Miniflux, by categories and feed filter rules. [`docs/miniflux-filtering.md`](./docs/miniflux-filtering.md) is the guide: dropping a series, splitting one channel across two playlists, and moving feeds without flooding a playlist.
+
 Pass 1 only adds and Pass 2 only removes. FluxTube never deletes from a playlist: you removing a video is the signal. [`docs/architecture.md`](./docs/architecture.md) covers the algorithm, the quota budget, dual-mode config, encryption at rest and backups.
 
 ## Architecture
