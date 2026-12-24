@@ -64,10 +64,9 @@ function fakeMiniflux(opts: FakeMinifluxOptions): {
         if (opts.markReadNotFound?.has(id)) {
           throw new MinifluxEntryNotFoundError(id);
         }
-        if (opts.markReadFails?.has(id)) {
-          throw new Error(`miniflux 500 for ${id}`);
-        }
       }
+      const failing = ids.find((id) => opts.markReadFails?.has(id));
+      if (failing !== undefined) throw new Error(`miniflux 500 for ${failing}`);
       marked.push(...ids);
     }),
   } as unknown as MinifluxClient;
@@ -1064,7 +1063,7 @@ describe('runSync — backlog summary fields', () => {
     expect(summary.pass2_pending_removals).toBe(0);
   });
 
-  it('counts a removal that could not be processed as pending, and its row as still tracked', async () => {
+  it('counts removals that could not be processed as pending, and their rows as still tracked', async () => {
     const mapping: CategoryPlaylistMapping[] = [{ category: 'X', playlistId: 'PLa' }];
     const { client: miniflux } = fakeMiniflux({
       categories: [{ id: 1, title: 'X' }],
@@ -1089,8 +1088,9 @@ describe('runSync — backlog summary fields', () => {
 
     const summary = await runSync(mapping, { miniflux, youtube, state, logger });
 
-    expect(summary.pass2_pending_removals).toBe(1);
-    expect(summary.tracked_rows).toEqual({ PLa: 1 });
+    // Removals are marked read in one request, so they fail and retry together.
+    expect(summary.pass2_pending_removals).toBe(2);
+    expect(summary.tracked_rows).toEqual({ PLa: 2 });
     expect(summary.playlist_items).toEqual({ PLa: 0 });
   });
 

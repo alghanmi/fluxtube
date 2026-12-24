@@ -55,6 +55,7 @@ function makeDeps(
     rowsForPlaylist: vi.fn(async () => []),
     noRowsForEntry: vi.fn(async () => true),
     allPlaylistIds: vi.fn(async () => []),
+    rowCounts: vi.fn(async () => new Map()),
   } as unknown as QueueState;
 
   return { miniflux, youtube, state, logger: createLogger('error') };

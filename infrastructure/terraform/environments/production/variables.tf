@@ -53,6 +53,12 @@ variable "pass2_every_n_runs" {
   default     = 4
 }
 
+variable "external_request_limit" {
+  description = "External requests one sync run may make: a Cloudflare plan limit, 50 on Workers Free and 10000 by default on Workers Paid. A run close to it leaves the remaining videos for the next run. Raise it only if the account's Workers plan allows more."
+  type        = number
+  default     = 50
+}
+
 variable "heartbeat_url" {
   description = "Deprecated: set the matching HEARTBEAT_URL* Worker secret instead; a value here is stored in Terraform state. Healthchecks.io ping base URL — no trailing slash, no /fail suffix. Empty disables heartbeats."
   type        = string

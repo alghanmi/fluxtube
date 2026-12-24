@@ -133,6 +133,20 @@ describe('QueueState', () => {
     expect(rows.map((r) => r.minifluxEntryId).sort()).toEqual([1, 2]);
   });
 
+  it('rowCounts returns the tracked rows of each playlist', async () => {
+    const state = new QueueState(db);
+    const row = { youtubeVideoId: 'v', playlistItemId: 'p', addedAt: 1 };
+    await state.insert({ ...row, minifluxEntryId: 1, youtubePlaylistId: 'PLa' });
+    await state.insert({ ...row, minifluxEntryId: 2, youtubePlaylistId: 'PLa' });
+    await state.insert({ ...row, minifluxEntryId: 1, youtubePlaylistId: 'PLb' });
+    expect(await state.rowCounts()).toEqual(
+      new Map([
+        ['PLa', 2],
+        ['PLb', 1],
+      ]),
+    );
+  });
+
   it('allPlaylistIds returns distinct playlist IDs', async () => {
     const state = new QueueState(db);
     await state.insert({

@@ -155,6 +155,7 @@ Pinned versions — don't drift without explicit instruction:
     │   │   ├── crypto.ts              # AES-GCM decrypt (shared shape with dashboard)
     │   │   ├── repos/                 # D1 repository modules (mappings, config, miniflux_instances, ...)
     │   │   ├── miniflux.ts, youtube.ts, state.ts   # youtube.ts classifies 403s by error reason
+    │   │   ├── budget.ts              # external requests per run (EXTERNAL_REQUEST_LIMIT, default 50)
     │   │   ├── schedule.ts            # PASS2_EVERY_N_RUNS cadence (default 4) from the cron's scheduled time
     │   │   ├── heartbeat.ts
     │   │   ├── logger.ts, logsink.ts, metricsink.ts
@@ -225,6 +226,7 @@ Real account and resource IDs, Worker secrets, the deploy pipeline, the secrets 
 - **Encryption at rest.** Every sensitive D1 column has a `_ct` / `_iv` / `_kv` triple. AES-GCM under a JSON keychain in the `D1_KEYCHAIN` Worker secret. Rotation: add the new version as `current` (keep the old one) on both Workers, then `POST /api/config/rotate-keys` or Settings → Encryption (all-or-nothing), then drop the old version. See `docs/encryption-keychain.md`.
 - **Cron triggers fire at most once per minute.** Sync default `*/30 * * * *`; backup default `15 4 * * *` (offset from the sync tick to avoid CPU contention).
 - **Quota is spent lazily.** Pass 1 loads each playlist's tracked entry ids from D1 once per run and checks entries in memory; it lists a playlist only when an unread entry is untracked. Pass 2 runs on every `PASS2_EVERY_N_RUNS`th scheduled run (default 4, every 2 h on `*/30`); manual `POST /sync` always runs it. Insert failures are classified by YouTube's error reason: quota and rate-limit reasons are fatal `quota_exhausted`, a full playlist (`PlaylistFullError`) skips the pair and leaves its entries unread, and only reasons about the video mark an entry read.
+- **External requests are budgeted.** Cloudflare allows 50 per invocation on Workers Free (`EXTERNAL_REQUEST_LIMIT`). Both API clients count every `fetch` in one `RequestBudget`, which keeps five back for the log, metric and heartbeat pushes. Pass 1 also leaves room for Pass 2, and what does not fit waits for the next run (`deferred`). A new external call in a sync run must go through the budget.
 - **Metrics.** Series keep a stable identity per Worker (`service.instance.id` is the Worker's name; `run_id` is on `target_info`). Sync points carry `trigger` (`scheduled` / `manual`); both Workers push `fluxtube_build_info`. A cron run that cannot load its config reports `outcome="fatal_config"`. Alert rules and the overview dashboard are in `docs/grafana/`; `docs/observability.md` lists them and the retired rule uids.
 - **No `playlistItems.delete` calls** — the user removes videos from the playlist manually; that's the signal Pass 2 listens for.
 

@@ -1,3 +1,4 @@
+import { RequestBudget, RequestBudgetError } from './budget';
 import { extractVideo } from './config';
 import {
   FatalError,
@@ -6,20 +7,28 @@ import {
   PlaylistListError,
   VideoUnavailableError,
 } from './types';
-import type { CategoryPlaylistMapping, PlaylistItemRef } from './types';
+import type { CategoryPlaylistMapping, PlaylistItemRef, QueueRow } from './types';
 import type { MinifluxClient } from './miniflux';
 import type { YouTubeClient } from './youtube';
 import type { QueueState } from './state';
 import type { Logger } from './logger';
 
-/** Entries marked read per request when a whole playlist is retired. */
+/** Entries marked read per request in Pass 2. */
 const MARK_READ_BATCH = 100;
+
+/** Items per page of `playlistItems.list`. */
+const ITEMS_PER_PAGE = 50;
+
+/** Requests one insert can need: the access token, once per run, and the insert. */
+const REQUESTS_PER_INSERT = 2;
 
 export interface SyncDeps {
   miniflux: MinifluxClient;
   youtube: YouTubeClient;
   state: QueueState;
   logger: Logger;
+  /** Shared with both API clients. Omitted = unlimited. */
+  budget?: RequestBudget;
   now?: () => number;
 }
 
@@ -63,6 +72,13 @@ export interface RunSummary {
    * change anything.
    */
   playlist_lists_skipped: number;
+  /**
+   * New videos and Shorts left for the next run because this one was close to
+   * its external request limit (see budget.ts). Their entries stay unread.
+   */
+  deferred: number;
+  /** External requests the run made, before the final log, metric and heartbeat pushes. */
+  requests_used: number;
   /** False when this run left out Pass 2 (`PASS2_EVERY_N_RUNS`). */
   pass2_ran: boolean;
   quota_used: number;
@@ -77,7 +93,7 @@ export interface RunSummary {
   pass2_pending_removals: number;
 }
 
-function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
+function emptySummary(): Omit<RunSummary, 'quota_used' | 'requests_used' | 'duration_ms'> {
   return {
     playlist_items: {},
     tracked_rows: {},
@@ -95,6 +111,7 @@ function emptySummary(): Omit<RunSummary, 'quota_used' | 'duration_ms'> {
     playlist_full: 0,
     skipped_not_youtube: 0,
     playlist_lists_skipped: 0,
+    deferred: 0,
     pass2_ran: false,
   };
 }
@@ -127,13 +144,19 @@ export async function runSync(
   options: RunOptions = {},
 ): Promise<RunSummary> {
   const { miniflux, youtube, state, logger } = deps;
+  const budget = deps.budget ?? new RequestBudget();
   const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
   const startedAt = Date.now();
   const counts = emptySummary();
 
   if (mapping.length === 0) {
     logger.info('sync_noop', { reason: 'empty_mapping' });
-    return { ...counts, quota_used: youtube.quotaUsed, duration_ms: Date.now() - startedAt };
+    return {
+      ...counts,
+      quota_used: youtube.quotaUsed,
+      requests_used: budget.used,
+      duration_ms: Date.now() - startedAt,
+    };
   }
 
   // ── Resolve category names → category IDs once per run ────────────────────
@@ -169,8 +192,49 @@ export async function runSync(
   // succeed, so later pairs mapped to the same playlist are skipped too.
   const fullPlaylists = new Set<string>();
 
+  // ── External request budget ──────────────────────────────────────────────
+  // Pass 1 stops early enough for Pass 2 to list every tracked playlist, twice
+  // where it has to confirm a removal, and mark the removals read. It never
+  // holds back more than half the limit: one very large playlist must not stop
+  // new videos from being added.
+  const runPass2 = options.runPass2 ?? true;
+  const rowCounts = runPass2 ? await state.rowCounts() : new Map<string, number>();
+
+  function reservedForPass2(): number {
+    let n = 0;
+    for (const [playlistId, rows] of rowCounts) {
+      n += pagesFor(rows) * (playlistCache.has(playlistId) ? 1 : 2) + 1;
+    }
+    return Math.min(n, Math.floor(budget.limit / 2));
+  }
+
+  // A pair or playlist this run has no requests left for. Expected while a
+  // backlog drains. If the run added nothing, though, the work itself does not
+  // fit in the limit and will not next time either: count it as skipped, which
+  // is what the alert rule watches.
+  function deferForBudget(phase: string, playlistId: string, needed?: number): void {
+    const stuck = counts.added + counts.skipped_shorts === 0;
+    if (stuck) counts.pairs_skipped++;
+    logger[stuck ? 'warn' : 'info']('request_budget_deferred', {
+      phase,
+      playlist_id: playlistId,
+      ...(needed !== undefined ? { needed } : {}),
+      remaining: budget.remaining,
+      ...(stuck
+        ? {
+            hint: 'This does not fit in one run. Remove videos from the playlist, or raise EXTERNAL_REQUEST_LIMIT if your Workers plan allows more.',
+          }
+        : {}),
+    });
+  }
+
   // ── Pass 1: add new videos ────────────────────────────────────────────────
-  for (const pair of mapping) {
+  for (const [index, pair] of mapping.entries()) {
+    // Each later pair still needs a request to list its unread entries.
+    const laterPairs = mapping.length - index - 1;
+    const canSpend = (n: number): boolean =>
+      budget.remaining >= n + laterPairs + reservedForPass2();
+
     if (fullPlaylists.has(pair.playlistId)) {
       logger.debug('pair_skipped_playlist_full', {
         category: pair.category,
@@ -193,6 +257,10 @@ export async function runSync(
     try {
       unread = await miniflux.listUnreadInCategory(categoryId);
     } catch (err) {
+      if (err instanceof RequestBudgetError) {
+        deferForBudget('pass1_unread', pair.playlistId);
+        continue;
+      }
       logger.error('miniflux_list_unread_failed', {
         category: pair.category,
         category_id: categoryId,
@@ -220,12 +288,23 @@ export async function runSync(
     // unread entry is already tracked, not a YouTube URL, or a Short this
     // pair drops, the listing cannot change what Pass 1 does: skip it and
     // save the quota. Pass 2 lists the playlist itself when it runs.
-    const needsListing = unread.some((entry) => {
+    const newVideos = unread.filter((entry) => {
       if (tracked.has(entry.id)) return false;
       const extracted = extractVideo(entry.url);
       if (extracted === null) return false;
       return !(pair.skipShorts === true && extracted.isShort);
-    });
+    }).length;
+    const needsListing = newVideos > 0;
+    const listingRequests = pagesFor(tracked.size) + 1; // the pages and the access token
+    if (
+      needsListing &&
+      !playlistCache.has(pair.playlistId) &&
+      budget.remaining < listingRequests + laterPairs
+    ) {
+      counts.deferred += newVideos;
+      deferForBudget('pass1_list', pair.playlistId, listingRequests);
+      continue;
+    }
 
     let playlistItems: PlaylistItemRef[];
     try {
@@ -245,6 +324,11 @@ export async function runSync(
       // playlist: skip the pair and let the next run retry it. Quota and
       // auth failures are FatalErrors with other reasons and still abort the
       // run — youtube.ts classifies quota 403s before this point.
+      if (err instanceof RequestBudgetError) {
+        counts.deferred += newVideos;
+        deferForBudget('pass1_list', pair.playlistId);
+        continue;
+      }
       if (err instanceof FatalError && err.reason !== 'playlist_list_failed') throw err;
       logger.error('youtube_list_playlist_failed', {
         playlist_id: pair.playlistId,
@@ -261,6 +345,7 @@ export async function runSync(
     // need to write a D1 row so Pass 2 can detect the user's removal later.
     const playlistItemByVideoId = new Map(playlistItems.map((it) => [it.videoId, it]));
 
+    let deferredHere = 0;
     for (const entry of unread) {
       const extracted = extractVideo(entry.url);
       if (extracted === null) {
@@ -282,6 +367,10 @@ export async function runSync(
         // doesn't grow. URL-based detection only; Shorts that arrive as
         // /watch?v= URLs slip through (would need a videos.list quota call).
         if (pair.skipShorts && isShort) {
+          if (!canSpend(1)) {
+            deferredHere++;
+            continue;
+          }
           try {
             await miniflux.markRead([entry.id]);
           } catch (markErr) {
@@ -338,6 +427,10 @@ export async function runSync(
           continue;
         }
 
+        if (!canSpend(REQUESTS_PER_INSERT)) {
+          deferredHere++;
+          continue;
+        }
         const item = await youtube.insertPlaylistItem(pair.playlistId, videoId);
         await state.insert({
           minifluxEntryId: entry.id,
@@ -407,25 +500,45 @@ export async function runSync(
         });
       }
     }
+    if (deferredHere > 0) {
+      counts.deferred += deferredHere;
+      logger.info('entries_deferred', {
+        category: pair.category,
+        playlist_id: pair.playlistId,
+        deferred: deferredHere,
+        requests_used: budget.used,
+      });
+    }
   }
 
   // ── Pass 2: detect removals across all tracked playlists ──────────────────
   // Skipped on runs PASS2_EVERY_N_RUNS leaves out: a removal is then noticed
   // on the next run that includes Pass 2.
-  const runPass2 = options.runPass2 ?? true;
   if (!runPass2) logger.info('pass2_skipped', { reason: 'not_due' });
   counts.pass2_ran = runPass2;
-  const trackedPlaylistIds = runPass2 ? await state.allPlaylistIds() : [];
+  // Counted again, because Pass 1 adds rows. Smallest first, so a playlist too
+  // large for the request limit cannot starve the others.
+  const trackedPlaylists = runPass2
+    ? [...(await state.rowCounts())].sort(([, a], [, b]) => a - b)
+    : [];
 
   const mappedPlaylistIds = new Set(mapping.map((p) => p.playlistId));
   // Unmapped tracked playlists that returned 404; handled after the loop.
   const missingUnmapped: string[] = [];
 
-  for (const playlistId of trackedPlaylistIds) {
+  for (const [playlistId, rows] of trackedPlaylists) {
+    if (!playlistCache.has(playlistId) && budget.remaining < pagesFor(rows)) {
+      deferForBudget('pass2_list', playlistId, pagesFor(rows));
+      continue;
+    }
     let playlistItems: PlaylistItemRef[];
     try {
       playlistItems = await getPlaylistItems(playlistId);
     } catch (err) {
+      if (err instanceof RequestBudgetError) {
+        deferForBudget('pass2_list', playlistId);
+        continue;
+      }
       // Pass 2 iterates whatever's in D1. Unlike Pass 1 — where playlists
       // come from operator-configured mappings and a 404 means a real
       // config error — Pass 2's playlist set can include stale rows from a
@@ -482,10 +595,20 @@ export async function runSync(
     // with a 200. List again and treat as removed only what both lack.
     const missing = tracked.filter((row) => !currentVideoIds.has(row.youtubeVideoId));
     if (missing.length > 0) {
+      // The second listing, and a request to mark the removals read.
+      const needed = pagesFor(playlistItems.length) + 1;
+      if (budget.remaining < needed) {
+        deferForBudget('pass2_confirm', playlistId, needed);
+        continue;
+      }
       let second: PlaylistItemRef[];
       try {
         second = await youtube.listPlaylistItems(playlistId);
       } catch (err) {
+        if (err instanceof RequestBudgetError) {
+          deferForBudget('pass2_confirm', playlistId);
+          continue;
+        }
         if (err instanceof FatalError && err.reason !== 'playlist_list_failed') throw err;
         logger.error('youtube_list_playlist_failed', {
           playlist_id: playlistId,
@@ -510,56 +633,74 @@ export async function runSync(
       currentVideoIds = new Set([...currentVideoIds, ...secondIds]);
     }
 
-    for (const row of tracked) {
-      if (currentVideoIds.has(row.youtubeVideoId)) continue;
+    const removed = tracked.filter((row) => !currentVideoIds.has(row.youtubeVideoId));
 
-      try {
-        // Mark Miniflux read BEFORE deleting the D1 row. If we deleted first
-        // and the markRead call later failed with a non-404, we'd lose the
-        // link between the entry and any D1 record — the entry would stay
-        // unread in Miniflux forever with no retry. With this order, a
-        // transient markRead failure leaves the D1 row in place and the next
-        // Pass 2 retries naturally. 404 is a clean miss — proceed to delete.
-        const isLastTrackingRow = !(await state.hasOtherRowsForEntry(
-          row.minifluxEntryId,
-          playlistId,
-        ));
+    const removalFailed = (row: QueueRow, err: unknown): void => {
+      counts.removal_errors++;
+      counts.pass2_pending_removals++;
+      logger.error('removal_processing_failed', {
+        entry_id: row.minifluxEntryId,
+        video_id: row.youtubeVideoId,
+        playlist_id: playlistId,
+        error: errMsg(err),
+      });
+    };
 
-        if (isLastTrackingRow) {
+    // Mark Miniflux read BEFORE deleting the D1 rows. If we deleted first and
+    // the markRead call later failed, we'd lose the link between the entry and
+    // any D1 record — the entry would stay unread in Miniflux forever with no
+    // retry. With this order, a transient markRead failure leaves the rows in
+    // place and the next Pass 2 retries naturally. In batches, so that clearing
+    // out a playlist does not cost one request per video.
+    for (let i = 0; i < removed.length; i += MARK_READ_BATCH) {
+      const toDelete: QueueRow[] = [];
+      const toMark: QueueRow[] = [];
+      for (const row of removed.slice(i, i + MARK_READ_BATCH)) {
+        try {
+          // An entry another playlist still tracks stays unread.
+          const others = await state.hasOtherRowsForEntry(row.minifluxEntryId, playlistId);
+          (others ? toDelete : toMark).push(row);
+        } catch (err) {
+          removalFailed(row, err);
+        }
+      }
+
+      if (toMark.length > 0) {
+        try {
+          let event = 'marked_read';
           try {
-            await miniflux.markRead([row.minifluxEntryId]);
+            await miniflux.markRead(toMark.map((row) => row.minifluxEntryId));
+          } catch (err) {
+            // 404 is a clean miss: nothing left to mark, so delete the row.
+            if (!(err instanceof MinifluxEntryNotFoundError)) throw err;
+            event = 'entry_gone_from_miniflux';
+          }
+          for (const row of toMark) {
             counts.marked_read++;
-            logger.info('marked_read', {
+            logger.info(event, {
               entry_id: row.minifluxEntryId,
               video_id: row.youtubeVideoId,
               playlist_id: playlistId,
             });
-          } catch (err) {
-            if (err instanceof MinifluxEntryNotFoundError) {
-              counts.marked_read++;
-              logger.info('entry_gone_from_miniflux', {
-                entry_id: row.minifluxEntryId,
-                video_id: row.youtubeVideoId,
-                playlist_id: playlistId,
-              });
-            } else {
-              throw err;
-            }
+          }
+          toDelete.push(...toMark);
+        } catch (err) {
+          if (err instanceof RequestBudgetError) {
+            counts.pass2_pending_removals += toMark.length;
+            deferForBudget('pass2_mark_read', playlistId);
+          } else {
+            for (const row of toMark) removalFailed(row, err);
           }
         }
+      }
 
-        await state.delete(row.minifluxEntryId, playlistId);
-        counts.tracked_rows[playlistId] = (counts.tracked_rows[playlistId] ?? 1) - 1;
-      } catch (err) {
-        if (err instanceof FatalError) throw err;
-        counts.removal_errors++;
-        counts.pass2_pending_removals++;
-        logger.error('removal_processing_failed', {
-          entry_id: row.minifluxEntryId,
-          video_id: row.youtubeVideoId,
-          playlist_id: playlistId,
-          error: errMsg(err),
-        });
+      for (const row of toDelete) {
+        try {
+          await state.delete(row.minifluxEntryId, playlistId);
+          counts.tracked_rows[playlistId] = (counts.tracked_rows[playlistId] ?? 1) - 1;
+        } catch (err) {
+          removalFailed(row, err);
+        }
       }
     }
   }
@@ -593,6 +734,10 @@ export async function runSync(
         marked_read: entryIds.length,
       });
     } catch (err) {
+      if (err instanceof RequestBudgetError) {
+        deferForBudget('pass2_retire', playlistId);
+        continue;
+      }
       counts.removal_errors++;
       logger.error('playlist_retire_failed', { playlist_id: playlistId, error: errMsg(err) });
     }
@@ -605,10 +750,16 @@ export async function runSync(
   const summary: RunSummary = {
     ...counts,
     quota_used: youtube.quotaUsed,
+    requests_used: budget.used,
     duration_ms: Date.now() - startedAt,
   };
   logger.info('sync_complete', { ...summary });
   return summary;
+}
+
+/** Pages a playlist of `items` videos takes to list. An empty one still takes a request. */
+function pagesFor(items: number): number {
+  return Math.max(1, Math.ceil(items / ITEMS_PER_PAGE));
 }
 
 function errMsg(err: unknown): string {

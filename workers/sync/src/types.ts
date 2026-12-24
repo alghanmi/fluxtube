@@ -17,6 +17,9 @@ export interface Env {
   // "1" = every run. Manual POST /sync always runs Pass 2. See
   // src/schedule.ts.
   PASS2_EVERY_N_RUNS?: string;
+  // Optional: external requests one invocation may make, a Cloudflare plan
+  // limit. Unset, empty or invalid = 50 (Workers Free). See src/budget.ts.
+  EXTERNAL_REQUEST_LIMIT?: string;
 
   MINIFLUX_API_TOKEN: string;
   YOUTUBE_CLIENT_ID: string;

@@ -1,3 +1,4 @@
+import { RequestBudget } from './budget';
 import { FatalError, PlaylistFullError, PlaylistListError, VideoUnavailableError } from './types';
 import type { PlaylistItemRef } from './types';
 
@@ -69,7 +70,10 @@ export class YouTubeClient {
   private accessToken: string | null = null;
   private quotaSpent = 0;
 
-  constructor(private readonly creds: YouTubeCredentials) {
+  constructor(
+    private readonly creds: YouTubeCredentials,
+    private readonly budget: RequestBudget = new RequestBudget(),
+  ) {
     if (!creds.clientId) throw new Error('YOUTUBE_CLIENT_ID is required');
     if (!creds.clientSecret) throw new Error('YOUTUBE_CLIENT_SECRET is required');
     if (!creds.refreshToken) throw new Error('YOUTUBE_REFRESH_TOKEN is required');
@@ -100,6 +104,7 @@ export class YouTubeClient {
       grant_type: 'refresh_token',
     });
 
+    this.budget.spend();
     const res = await fetch(TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -159,6 +164,7 @@ export class YouTubeClient {
 
   private async authedFetch(url: string, init: RequestInit): Promise<Response> {
     const token = await this.ensureAccessToken();
+    this.budget.spend();
     return fetch(url, {
       ...init,
       headers: {

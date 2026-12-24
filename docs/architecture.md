@@ -97,10 +97,10 @@ On scheduled runs, only when `PASS2_EVERY_N_RUNS` says this run is due (see [You
 1. Fetch the playlist's current videos (from this run's cache when Pass 1 already listed it). A 404 on a mapped playlist logs `pass2_playlist_missing`; any other non-fatal listing failure logs `youtube_list_playlist_failed` with `phase: "pass2"`. Either way the playlist is skipped (`pairs_skipped`) and its rows stay. A 404 on a playlist that is no longer mapped is a deleted playlist, handled in step 5.
 2. Load all tracked rows for that playlist. A failed read logs `state_rows_for_playlist_failed` and skips the playlist.
 3. If any tracked video is missing from the listing, list the playlist a second time. Only a video missing from both listings counts as removed, because YouTube can answer 200 with a short or empty list and a removal is final. If the second listing brings videos back, log `pass2_listing_incomplete`; if it fails, skip the playlist until the next Pass 2 (`phase: "pass2_confirm"`).
-4. For each tracked row whose `youtubeVideoId` is in neither listing (the user removed it):
-   - Determine if this is the entry's last tracking row via `state.hasOtherRowsForEntry(entry_id, playlist_id)`.
-   - If yes → `miniflux.markRead([entry_id])` **first**, then `state.delete(entry_id, playlist_id)`.
-   - If no → just `state.delete(...)`; the entry stays unread because another playlist still tracks it.
+4. For the tracked rows whose `youtubeVideoId` is in neither listing (the user removed them), up to 100 at a time:
+   - Determine for each row if it is the entry's last tracking row via `state.hasOtherRowsForEntry(entry_id, playlist_id)`.
+   - The last tracking rows → one `miniflux.markRead([...entry_ids])` **first**, then `state.delete(entry_id, playlist_id)` for each. If the request fails, all of them stay for the next Pass 2.
+   - The others → just `state.delete(...)`; the entry stays unread because another playlist still tracks it.
 5. For each playlist that returned 404 and is in no mapping, treat every video in it as removed: mark read the entries no other playlist tracks, then delete its rows, and log `pass2_playlist_retired`. This happens only if another playlist was listed in the same run; otherwise the 404 may mean the YouTube account lost access, so it logs `pass2_playlist_missing` and the rows stay.
 
 The mark-read-before-delete order is load-bearing. The earlier version of this code did `state.delete()` then `markRead()`; a transient Miniflux 5xx between the two left the entry unread forever with no D1 record to drive a retry. The current order means a failed mark-read leaves the D1 row in place and the next Pass 2 tries again. `MinifluxEntryNotFoundError` (404 — the entry was rotated out of the Miniflux feed) is treated as a clean miss: delete the row and continue.
@@ -261,6 +261,21 @@ Two things we explicitly _don't_ do:
 
 ---
 
+## External request budget
+
+Cloudflare limits the external requests one Worker invocation may make: 50 on Workers Free, 10,000 by default on Workers Paid ([limits](https://developers.cloudflare.com/workers/platform/limits/#subrequests)). D1 calls have a separate, higher limit. Past the limit every `fetch` fails. The log, metric and success pushes go last, so a run that used everything up on inserts would leave no trace.
+
+`EXTERNAL_REQUEST_LIMIT` (Terraform `external_request_limit`, default `50`) tells the Worker its limit. Both API clients count each request in one `RequestBudget` (`workers/sync/src/budget.ts`):
+
+- **Five requests are kept back for reporting.** A failed run needs four: the log push, the metric push and two heartbeat pings. The fifth covers a redirect, which counts as a request of its own.
+- **Pass 1 leaves room for Pass 2** when the run includes it: two listings of each tracked playlist and one mark-read request, up to half the limit. It also keeps one request for each later mapping.
+- **What does not fit waits.** New videos and Shorts past that point stay unread, are counted in `deferred`, and are added by the next runs. With one small mapping, a run adds about 40 videos.
+- **Pass 2 takes the smallest playlists first** and marks removals read up to 100 per request. A playlist whose listings do not fit is left alone and logs `request_budget_deferred`.
+
+A playlist can be too large for the limit: listing costs one request per 50 videos, and confirming a removal lists it twice, so on Workers Free removals stop being noticed at roughly 1,000 videos. If a run defers a playlist without having added anything, waiting will not help, so it is also counted in `pairs_skipped`, which the **Runs skipping pairs** alert watches. Remove watched videos, or raise the limit if the Workers plan allows more.
+
+---
+
 ## Failure modes and recovery
 
 | Failure                                             | Symptom                                                                                                                                                                                          | Recovery                                                                                                                                                                     |
@@ -272,6 +287,8 @@ Two things we explicitly _don't_ do:
 | Runtime config fails to load                        | `sync_config_load_failed` log line; `fluxtube_runs{outcome="fatal_config"}`; `HEARTBEAT_URL/fail`                                                                                                | Fix what the message names: no Miniflux instance in D1-managed mode, a second instance (#179), a missing or wrong `D1_KEYCHAIN`, or missing env bindings in env-managed mode |
 | Miniflux transient 5xx mid-run                      | One or more `entry_processing_failed` / `removal_processing_failed` log lines; run continues                                                                                                     | Next cron tick picks up where this one left off                                                                                                                              |
 | Video unavailable on YouTube (private / deleted)    | `skipped_unavailable` log line; entry marked read                                                                                                                                                | Nothing to do — terminal state                                                                                                                                               |
+| More new videos than one run can add                | `entries_deferred` log line, `deferred` in the summary; the entries stay unread                                                                                                                  | Nothing to do: the next runs add them                                                                                                                                        |
+| Playlist too large for the request limit            | `request_budget_deferred` log line at warn; the playlist is skipped (`pairs_skipped`), its D1 rows stay                                                                                          | Remove watched videos, or raise `EXTERNAL_REQUEST_LIMIT` on a Workers plan that allows more                                                                                  |
 | Playlist full (YouTube's item limit)                | `playlist_full` log line at error; the pair is skipped (`pairs_skipped`, `playlist_full`), entries stay unread                                                                                   | Remove watched videos from the playlist; the next run adds the waiting entries                                                                                               |
 | Miniflux entry deleted while still in D1            | `entry_gone_from_miniflux` log line; D1 row cleaned up                                                                                                                                           | Nothing to do — terminal state                                                                                                                                               |
 | D1 transient error                                  | A failed tracked-ids or rows read skips that pair or playlist (`state_tracked_ids_failed`, `state_rows_for_playlist_failed`); a failed row write is an entry or removal error. The run continues | Idempotent, next tick reconciles                                                                                                                                             |
