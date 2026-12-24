@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/alghanmi/fluxtube/compare/v1.3.0...v1.3.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dashboard:** declare the SYNC service binding so Sync now works ([#269](https://github.com/alghanmi/fluxtube/issues/269)) ([da3faea](https://github.com/alghanmi/fluxtube/commit/da3faea31d1acb2910948c466c32fc63c9eda951))
+
 ## [1.3.0](https://github.com/alghanmi/fluxtube/compare/v1.2.4...v1.3.0) (2026-11-30)
 
 
