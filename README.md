@@ -24,6 +24,8 @@ On each cron tick (every 30 minutes by default):
 
 Pass 1 lists a playlist only when some unread entry is not tracked yet; if nothing could be added, the listing is skipped to save quota. If YouTube reports a playlist full (5,000 items), its entries stay unread until you make room, and no entry is ever marked read because of a quota or rate-limit refusal. Pass 2 runs on every 4th scheduled run by default: on the default `*/30` schedule, a video you removed is noticed within 2 hours, for about a quarter of the list quota running it every run would cost. The `pass2_every_n_runs` Terraform input (the `PASS2_EVERY_N_RUNS` binding) sets N; `1` runs Pass 2 on every run. A manual `POST /sync` always runs Pass 2.
 
+Cloudflare also limits how many external requests one run may make: 50 on the Workers Free plan. A run that gets close stops adding videos, about 40 in, so it can still finish and report, and the next run adds the rest. On Workers Paid, raise the `external_request_limit` Terraform input (the `EXTERNAL_REQUEST_LIMIT` binding) to 10000.
+
 Each mapping can skip YouTube Shorts: Pass 1 marks a Short read in Miniflux instead of adding it. Shorts are detected from `/shorts/` links only; a Short linked as a normal watch URL is still added. In the dashboard, the **Skip Shorts** toggle sits on each mapping row (and in the row's edit card); like any mapping edit, it takes effect when you press **Save changes**.
 
 The dashboard's Mappings page has a **Sync now** button. It runs both passes at once and shows how many videos were added and entries marked read.
@@ -121,7 +123,7 @@ Worker secrets, set with `wrangler secret put --name <worker>` on the Worker tha
 | `GRAFANA_LOKI_TOKEN`, `GRAFANA_OTLP_TOKEN`                   | both      | Optional: log and metric push                                                                                                                                |
 | `HEARTBEAT_URL`, `HEARTBEAT_URL_AUTH`, `HEARTBEAT_URL_QUOTA` | sync      | Optional Healthchecks.io ping URLs. A ping URL lets its holder ping the check, so it is a secret. Leave the `heartbeat_url*` inputs unset when you use these |
 
-The WebAuthn relying-party ID, `RP_ID`, is not a secret: Terraform sets it on the dashboard Worker from `dashboard_domain`, alongside the other plain-text bindings (`INSTANCE_ID`, `PASS2_EVERY_N_RUNS`, the Grafana URLs and users).
+The WebAuthn relying-party ID, `RP_ID`, is not a secret: Terraform sets it on the dashboard Worker from `dashboard_domain`, alongside the other plain-text bindings (`INSTANCE_ID`, `PASS2_EVERY_N_RUNS`, `EXTERNAL_REQUEST_LIMIT`, the Grafana URLs and users).
 
 Key rotation is in [`docs/encryption-keychain.md`](./docs/encryption-keychain.md).
 

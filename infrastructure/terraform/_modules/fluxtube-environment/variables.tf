@@ -73,6 +73,17 @@ variable "pass2_every_n_runs" {
   }
 }
 
+variable "external_request_limit" {
+  description = "External requests one sync run may make: a Cloudflare plan limit, 50 on Workers Free and 10000 by default on Workers Paid. A run close to it leaves the remaining videos for the next run. Raise it only if the account's Workers plan allows more."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = var.external_request_limit >= 20 && floor(var.external_request_limit) == var.external_request_limit
+    error_message = "external_request_limit must be an integer of at least 20."
+  }
+}
+
 variable "heartbeat_url" {
   description = "Deprecated: prefer the HEARTBEAT_URL Worker secret. A value here becomes a plain_text binding, stored in Terraform state; a ping URL is a credential. Healthchecks.io base URL — no trailing slash, no /fail suffix. Empty disables heartbeats."
   type        = string

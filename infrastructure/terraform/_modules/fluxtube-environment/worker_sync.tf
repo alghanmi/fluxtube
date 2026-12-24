@@ -13,6 +13,7 @@ locals {
     CATEGORY_PLAYLIST_MAPPING = local.sync_worker_vars.CATEGORY_PLAYLIST_MAPPING
     SYNC_LOG_LEVEL            = local.sync_worker_vars.SYNC_LOG_LEVEL
     PASS2_EVERY_N_RUNS        = local.sync_worker_vars.PASS2_EVERY_N_RUNS
+    EXTERNAL_REQUEST_LIMIT    = local.sync_worker_vars.EXTERNAL_REQUEST_LIMIT
     INSTANCE_ID               = local.sync_worker_vars.INSTANCE_ID
   }
 

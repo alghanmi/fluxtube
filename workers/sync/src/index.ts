@@ -1,3 +1,4 @@
+import { RequestBudget, parseRequestLimit } from './budget';
 import { ping } from './heartbeat';
 import { createLogger, parseLogLevel } from './logger';
 import { LokiSink } from './logsink';
@@ -22,14 +23,18 @@ import type { Logger } from './logger';
  * per the plan's config split.
  */
 function buildDeps(runtime: NormalizedRuntimeConfig, env: Env, logger: Logger): SyncDeps {
-  const miniflux = new MinifluxClient(runtime.minifluxUrl, runtime.minifluxApiToken);
-  const youtube = new YouTubeClient({
-    clientId: env.YOUTUBE_CLIENT_ID,
-    clientSecret: env.YOUTUBE_CLIENT_SECRET,
-    refreshToken: runtime.youtubeRefreshToken,
-  });
+  const budget = new RequestBudget(parseRequestLimit(env.EXTERNAL_REQUEST_LIMIT));
+  const miniflux = new MinifluxClient(runtime.minifluxUrl, runtime.minifluxApiToken, budget);
+  const youtube = new YouTubeClient(
+    {
+      clientId: env.YOUTUBE_CLIENT_ID,
+      clientSecret: env.YOUTUBE_CLIENT_SECRET,
+      refreshToken: runtime.youtubeRefreshToken,
+    },
+    budget,
+  );
   const state = new QueueState(env.DB);
-  return { miniflux, youtube, state, logger };
+  return { miniflux, youtube, state, logger, budget };
 }
 
 /**
@@ -173,6 +178,8 @@ export default {
     let deps: SyncDeps | undefined;
     try {
       deps = buildDeps(runtime, env, logger);
+      // The start ping above is an external request too.
+      if (env.HEARTBEAT_URL) deps.budget?.spend();
       const pass2 = decidePass2(
         controller.scheduledTime,
         controller.cron,

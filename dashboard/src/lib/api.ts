@@ -283,6 +283,8 @@ export interface SyncSummary {
   entry_errors: number;
   removal_errors: number;
   pairs_skipped: number;
+  /** New videos left for the next run by the external request limit. */
+  deferred: number;
 }
 
 /** Run a full sync and wait for its summary. */

@@ -125,6 +125,14 @@ export class QueueState {
       .run();
   }
 
+  /** Tracked rows per playlist. */
+  async rowCounts(): Promise<Map<string, number>> {
+    const result = await this.db
+      .prepare('SELECT youtube_playlist_id, COUNT(*) AS n FROM queue GROUP BY youtube_playlist_id')
+      .all<{ youtube_playlist_id: string; n: number }>();
+    return new Map((result.results ?? []).map((r) => [r.youtube_playlist_id, r.n]));
+  }
+
   async allPlaylistIds(): Promise<string[]> {
     const result = await this.db
       .prepare('SELECT DISTINCT youtube_playlist_id FROM queue')

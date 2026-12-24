@@ -27,6 +27,9 @@ SYNC_LOG_LEVEL="info"
 # slot. Unset = 4 (every 2 h on */30); 1 = every run. Manual POST /sync
 # always runs Pass 2.
 PASS2_EVERY_N_RUNS="4"
+# External requests one run may make, a Cloudflare plan limit. Unset = 50
+# (Workers Free); Workers Paid allows 10000 by default.
+EXTERNAL_REQUEST_LIMIT="50"
 HEARTBEAT_URL=""
 # Optional per-reason Healthchecks ping URLs. Each one is a separate check;
 # the Worker pings the matching URL on FatalError with the matching reason

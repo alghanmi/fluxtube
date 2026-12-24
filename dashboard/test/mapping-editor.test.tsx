@@ -36,6 +36,7 @@ const SUMMARY = {
   entry_errors: 0,
   removal_errors: 0,
   pairs_skipped: 0,
+  deferred: 0,
 };
 
 describe('MappingEditor', () => {
@@ -244,10 +245,13 @@ describe('MappingEditor', () => {
 
   it('Sync now says what a partial run left for later', async () => {
     syncResponse = async () =>
-      json({ summary: { ...SUMMARY, entry_errors: 3, removal_errors: 1, pairs_skipped: 1 } });
+      json({
+        summary: { ...SUMMARY, entry_errors: 3, removal_errors: 1, pairs_skipped: 1, deferred: 60 },
+      });
     await mount();
     await clickSync();
     const text = root.querySelector('.sn-result')?.textContent;
+    expect(text).toContain('60 new videos are left for the next sync');
     expect(text).toContain('3 videos could not be added');
     expect(text).toContain('1 removal could not be processed');
     expect(text).toContain('1 mapping or playlist was skipped');

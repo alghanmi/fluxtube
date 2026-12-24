@@ -1,3 +1,4 @@
+import { RequestBudget } from './budget';
 import { MinifluxEntryNotFoundError } from './types';
 import type { MinifluxCategory, MinifluxEntry } from './types';
 
@@ -8,6 +9,7 @@ export class MinifluxClient {
   constructor(
     private readonly baseUrl: string,
     private readonly apiToken: string,
+    private readonly budget: RequestBudget = new RequestBudget(),
   ) {
     if (!baseUrl) throw new Error('MINIFLUX_URL is required');
     if (!apiToken) throw new Error('MINIFLUX_API_TOKEN is required');
@@ -29,6 +31,7 @@ export class MinifluxClient {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     };
+    this.budget.spend();
     return fetch(this.url(path), init);
   }
 
@@ -116,10 +119,9 @@ export class MinifluxClient {
    * this is a clean terminal state, surfaced as `MinifluxEntryNotFoundError`
    * so the caller can clean up D1 and continue.
    *
-   * 404 handling only applies to single-entry calls — bulk mark-read with a
-   * mix of valid and missing IDs would be ambiguous, so we send one at a time
-   * when callers want the missing-entry signal. Pass multiple IDs only when
-   * you don't care about per-entry 404 differentiation.
+   * 404 handling only applies to single-entry calls. In a call with several
+   * IDs Miniflux updates the ones it has and ignores the rest, so missing
+   * entries need no handling there.
    */
   async markRead(entryIds: number[]): Promise<void> {
     if (entryIds.length === 0) return;

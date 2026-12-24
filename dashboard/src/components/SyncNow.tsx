@@ -69,6 +69,11 @@ function describeSummary(s: api.SyncSummary): string {
   const parts = [
     `Sync finished. ${count(s.added, 'video', 'videos')} added, ${count(s.marked_read, 'entry', 'entries')} marked read.`,
   ];
+  if (s.deferred > 0) {
+    parts.push(
+      `${count(s.deferred, 'new video is', 'new videos are')} left for the next sync, because one sync can only handle so many.`,
+    );
+  }
   if (s.entry_errors > 0) {
     parts.push(
       `${count(s.entry_errors, 'video', 'videos')} could not be added; the next sync retries.`,

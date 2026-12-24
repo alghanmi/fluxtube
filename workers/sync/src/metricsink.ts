@@ -239,6 +239,10 @@ export function emitRunMetrics(
   if (summary.pairs_skipped !== undefined) {
     push('fluxtube.pairs.skipped', summary.pairs_skipped);
   }
+  if (summary.deferred !== undefined) push('fluxtube.items.deferred', summary.deferred);
+  if (summary.requests_used !== undefined) {
+    push('fluxtube.requests.used', summary.requests_used);
+  }
 }
 
 /**
@@ -286,6 +290,8 @@ export interface RunMetricsInput {
   unread_entries?: Record<string, number>;
   pass2_pending_removals?: number;
   pairs_skipped?: number;
+  deferred?: number;
+  requests_used?: number;
   /**
    * False when the run left out Pass 2. Omitted means it ran, for callers
    * without the field.
