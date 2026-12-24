@@ -44,6 +44,15 @@ database_name = "fluxtube"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "../sync/migrations"
 
+# ── Service binding to the sync Worker ────────────────────────────────────────
+# Backs `POST /api/sync/trigger` ("Sync now"). It must be declared here:
+# `--keep-vars` keeps vars and secrets only, so a deploy removes any service
+# binding this file doesn't list, whatever Terraform set. The deploy pipeline
+# rewrites `service` from the Terraform output `sync_worker_name`.
+[[services]]
+binding = "SYNC"
+service = "fluxtube-sync-placeholder"
+
 # ── Logs ──────────────────────────────────────────────────────────────────────
 [observability]
 enabled = true

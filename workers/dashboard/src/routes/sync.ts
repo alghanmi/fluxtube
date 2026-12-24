@@ -9,9 +9,9 @@
 // bearer-authed callers get their token replaced with the canonical value
 // rather than trusting the client's echo.
 //
-// The SYNC service binding is optional at the type level; Terraform wires
-// it in Phase 7 alongside the dashboard Worker. Until then this endpoint
-// returns 503 with a clear error.
+// The SYNC service binding is declared in wrangler.toml and pointed at the
+// real sync Worker at deploy time. It stays optional at the type level: a
+// deployment without it gets a 503 with a clear error.
 
 import type { Hono } from 'hono';
 import { requireAuth } from '../auth/require_auth';
