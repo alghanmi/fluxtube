@@ -50,7 +50,7 @@ The `pr-checks.yml` workflow runs the same steps across every workspace (sync, d
 
 `wrangler dev --remote` runs the Worker in Cloudflare's edge network, hitting your account's resources. Useful for end-to-end testing against real D1 / real Miniflux / real YouTube API. Applies to both `workers/sync` and `workers/dashboard`.
 
-**Important:** both Workers' `wrangler.toml` checked into this repo carry **placeholders** — D1 UUID (both), R2 bucket name (dashboard). For `wrangler dev --remote` to actually connect, you need real IDs from your own account. Two ways:
+**Important:** both Workers' `wrangler.toml` checked into this repo carry **placeholders** — D1 UUID (both), R2 bucket name and `SYNC` service target (dashboard). For `wrangler dev --remote` to actually connect, you need real IDs from your own account. Two ways:
 
 ### Option A — personal `wrangler.local.toml` (recommended)
 

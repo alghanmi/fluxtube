@@ -137,7 +137,7 @@ flowchart TD
   smoke --> graf["9. Optional: push docs/grafana dashboards + alerts"]
 ```
 
-- **Step 4 is not optional.** `wrangler deploy` re-uploads bindings from `wrangler.toml`, and the committed D1 UUID, R2 bucket and Worker names are placeholders. Without `--name`, wrangler creates a stray Worker instead of updating yours.
+- **Step 4 is not optional.** `wrangler deploy` re-uploads bindings from `wrangler.toml`, and the committed D1 UUID, R2 bucket, `SYNC` service target and Worker names are placeholders. Without `--name`, wrangler creates a stray Worker instead of updating yours.
 - **Migrations go before the code** (step 5), so new code never runs against an old schema. They are idempotent, but they are not reversible.
 - **Terraform owns the cron triggers.** Neither `wrangler.toml` declares `[triggers]`, and the `cron_enabled` / `dashboard_cron_enabled` variables are the kill switches.
 - **Step 9** is `pnpm --filter @fluxtube/scripts sync-grafana`, with a Grafana API token in the environment. See [`docs/observability.md`](./docs/observability.md).
