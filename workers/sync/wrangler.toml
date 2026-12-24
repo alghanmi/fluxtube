@@ -13,6 +13,9 @@ compatibility_flags = ["nodejs_compat"]
 # request is Bearer-checked (`MANUAL_TRIGGER_TOKEN`) before anything else
 # runs. Move to a custom domain later — see #108.
 workers_dev = true
+# Preview URLs serve every uploaded version, old ones included. Unset, the API
+# default decides.
+preview_urls = false
 
 # ── Build-time string substitution ────────────────────────────────────────────
 # wrangler replaces the bare identifier `VERSION` in the bundle at build time.
@@ -58,5 +61,20 @@ database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
 # ── Logs ──────────────────────────────────────────────────────────────────────
+# Mirrors the `observability` object in Terraform field for field. An upload
+# resets every setting left out here, so a shorter table would make each deploy
+# and each `terraform apply` undo the other. Change both together.
 [observability]
 enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true

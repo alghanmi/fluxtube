@@ -10,6 +10,9 @@ compatibility_flags = ["nodejs_compat"]
 # Binding, so a public workers.dev hostname adds attack surface and nothing
 # else. `wrangler dev` is unaffected.
 workers_dev = false
+# Preview URLs serve every uploaded version, old ones included. Unset, the API
+# default decides.
+preview_urls = false
 
 # ── Build-time string substitution ────────────────────────────────────────────
 # wrangler replaces the bare identifier `VERSION` in the bundle at build time.
@@ -54,5 +57,20 @@ binding = "SYNC"
 service = "fluxtube-sync-placeholder"
 
 # ── Logs ──────────────────────────────────────────────────────────────────────
+# Mirrors the `observability` object in Terraform field for field. An upload
+# resets every setting left out here, so a shorter table would make each deploy
+# and each `terraform apply` undo the other. Change both together.
 [observability]
 enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
