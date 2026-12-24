@@ -112,18 +112,28 @@ Terraform inputs are listed with placeholder values in [`terraform.tfvars.exampl
 
 Worker secrets, set with `wrangler secret put --name <worker>` on the Worker that reads them:
 
-| Secret                                                       | Read by   | Why                                                                                                                                                          |
-| ------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MINIFLUX_API_TOKEN`                                         | sync      | Read entries and mark them read. Only in env-managed mode; a claimed dashboard keeps the instance's token encrypted in D1                                    |
-| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`                 | both      | OAuth token exchange (sync) and the dashboard's YouTube sign-in                                                                                              |
-| `YOUTUBE_REFRESH_TOKEN`                                      | sync      | Only in env-managed mode; a claimed dashboard keeps it encrypted in D1                                                                                       |
-| `MANUAL_TRIGGER_TOKEN`                                       | both      | Bearer token for `POST /sync`, `GET /audit` and the `/api/*` operator routes                                                                                 |
-| `D1_KEYCHAIN`                                                | both      | `{ current, keys }` JSON for AES-GCM encryption of D1 columns. Must be the same on both Workers                                                              |
-| `SESSION_SIGNING_KEY`                                        | dashboard | HMAC key for session cookies                                                                                                                                 |
-| `GRAFANA_LOKI_TOKEN`, `GRAFANA_OTLP_TOKEN`                   | both      | Optional: log and metric push                                                                                                                                |
-| `HEARTBEAT_URL`, `HEARTBEAT_URL_AUTH`, `HEARTBEAT_URL_QUOTA` | sync      | Optional Healthchecks.io ping URLs. A ping URL lets its holder ping the check, so it is a secret. Leave the `heartbeat_url*` inputs unset when you use these |
+| Secret                                                       | Read by   | Why                                                                                                                       |
+| ------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `MINIFLUX_API_TOKEN`                                         | sync      | Read entries and mark them read. Only in env-managed mode; a claimed dashboard keeps the instance's token encrypted in D1 |
+| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`                 | both      | OAuth token exchange (sync) and the dashboard's YouTube sign-in                                                           |
+| `YOUTUBE_REFRESH_TOKEN`                                      | sync      | Only in env-managed mode; a claimed dashboard keeps it encrypted in D1                                                    |
+| `MANUAL_TRIGGER_TOKEN`                                       | both      | Bearer token for `POST /sync`, `GET /audit` and the `/api/*` operator routes                                              |
+| `D1_KEYCHAIN`                                                | both      | `{ current, keys }` JSON for AES-GCM encryption of D1 columns. Must be the same on both Workers                           |
+| `SESSION_SIGNING_KEY`                                        | dashboard | HMAC key for session cookies                                                                                              |
+| `GRAFANA_LOKI_TOKEN`, `GRAFANA_OTLP_TOKEN`                   | both      | Optional: log and metric push                                                                                             |
+| `HEARTBEAT_URL`, `HEARTBEAT_URL_AUTH`, `HEARTBEAT_URL_QUOTA` | sync      | Optional Healthchecks.io ping URLs. A ping URL lets its holder ping the check, so it is a secret                          |
 
-The WebAuthn relying-party ID, `RP_ID`, is not a secret: Terraform sets it on the dashboard Worker from `dashboard_domain`, alongside the other plain-text bindings (`INSTANCE_ID`, `PASS2_EVERY_N_RUNS`, `EXTERNAL_REQUEST_LIMIT`, the Grafana URLs and users).
+Plain-text vars, passed on every deploy as `wrangler deploy --var NAME:value`. Leave out any you don't need; an empty value is rejected.
+
+| Var                                                                              | Read by   | Why                                                                                               |
+| -------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------- |
+| `INSTANCE_ID`                                                                    | both      | The Terraform `instance_id`. Labels every log line and metric                                     |
+| `RP_ID`                                                                          | dashboard | The WebAuthn relying-party ID. Must equal `dashboard_domain`, or sign-in fails                    |
+| `SYNC_LOG_LEVEL`                                                                 | sync      | `debug`, `info` (default), `warn` or `error`                                                      |
+| `PASS2_EVERY_N_RUNS`                                                             | sync      | Look for removed videos on every Nth scheduled run. Default 4                                     |
+| `EXTERNAL_REQUEST_LIMIT`                                                         | sync      | External requests one run may make. Default 50, the Workers Free limit; Workers Paid allows 10000 |
+| `GRAFANA_LOKI_URL`, `GRAFANA_LOKI_USER`, `GRAFANA_OTLP_URL`, `GRAFANA_OTLP_USER` | both      | Optional: where to push logs and metrics                                                          |
+| `MINIFLUX_URL`, `CATEGORY_PLAYLIST_MAPPING`                                      | sync      | Only in env-managed mode; a claimed dashboard keeps both in D1                                    |
 
 Key rotation is in [`docs/encryption-keychain.md`](./docs/encryption-keychain.md).
 
@@ -137,7 +147,7 @@ flowchart TD
   co --> tf["3. terraform init + apply"]
   tf --> out["4. Read names and IDs from terraform output;<br/>write them into both wrangler.toml files"]
   out --> mig["5. wrangler d1 migrations apply --remote"]
-  mig --> wd["6. wrangler deploy --name … --keep-vars<br/>--define VERSION for both Workers"]
+  mig --> wd["6. wrangler deploy --name … --keep-vars<br/>--var … --define VERSION for both Workers"]
   wd --> pages["7. Build dashboard/; wrangler pages deploy"]
   pages --> smoke["8. GET /api/health reports the new version"]
   smoke --> graf["9. Optional: push docs/grafana dashboards + alerts"]
@@ -145,10 +155,15 @@ flowchart TD
 
 - **Step 4 is not optional.** `wrangler deploy` re-uploads bindings from `wrangler.toml`, and the committed D1 UUID, R2 bucket, `SYNC` service target and Worker names are placeholders. Without `--name`, wrangler creates a stray Worker instead of updating yours.
 - **Migrations go before the code** (step 5), so new code never runs against an old schema. They are idempotent, but they are not reversible.
+- **Step 6 passes the vars.** Terraform creates the Workers but sets no vars, bindings or secrets on them. `--keep-vars` keeps a var you stop passing, so delete a retired one in the Cloudflare dashboard.
 - **Terraform owns the cron triggers.** Neither `wrangler.toml` declares `[triggers]`, and the `cron_enabled` / `dashboard_cron_enabled` variables are the kill switches.
 - **Step 9** is `pnpm --filter @fluxtube/scripts sync-grafana`, with a Grafana API token in the environment. See [`docs/observability.md`](./docs/observability.md).
 
 The same steps, with the reasoning for each, are in [`docs/architecture.md`](./docs/architecture.md#deploying-a-release).
+
+#### Upgrading a deployment made before the `cloudflare_worker` migration
+
+Older releases managed both Workers as `cloudflare_workers_script`. Move to `cloudflare_worker` once, by hand, with a plan you have read. It must say `2 to import, 0 to add, 0 to change, 0 to destroy`, and list both `cloudflare_workers_script` resources as no longer managed. Stop if anything would be destroyed or replaced. Applying it changes only Terraform state, and a second plan should then report no changes.
 
 ### Automating it
 
@@ -183,8 +198,8 @@ All four surfaces are optional; enable any subset.
 | ---------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | **stdout JSON logs**   | Always on; view with `wrangler tail`                   | —                                                                             |
 | **Healthchecks.io**    | Cron dead-man's switch, plus alerts per failure reason | `HEARTBEAT_URL`, `HEARTBEAT_URL_AUTH`, `HEARTBEAT_URL_QUOTA` (Worker secrets) |
-| **Grafana Cloud Loki** | Structured log shipping                                | `grafana_loki_url`, `grafana_loki_user`, `GRAFANA_LOKI_TOKEN`                 |
-| **Grafana Cloud OTLP** | Gauge metrics for each run, over OTLP/HTTP JSON        | `grafana_otlp_url`, `grafana_otlp_user`, `GRAFANA_OTLP_TOKEN`                 |
+| **Grafana Cloud Loki** | Structured log shipping                                | `GRAFANA_LOKI_URL`, `GRAFANA_LOKI_USER`, `GRAFANA_LOKI_TOKEN`                 |
+| **Grafana Cloud OTLP** | Gauge metrics for each run, over OTLP/HTTP JSON        | `GRAFANA_OTLP_URL`, `GRAFANA_OTLP_USER`, `GRAFANA_OTLP_TOKEN`                 |
 
 Every log line and metric carries `version` and `instance_id`, so one Grafana stack can serve several instances. Both Workers ship logs, told apart by the Loki `service` label (`sync`, `dashboard`); the dashboard Worker's lines are an audit trail of sign-ins, recovery, backups and edits. `fluxtube_build_info` reports the release each Worker runs, and an alert fires when the sync and dashboard Workers of one instance report different releases. [`docs/observability.md`](./docs/observability.md) has LogQL and PromQL recipes and the metric reference. The dashboards and alert rules are in `docs/grafana/`.
 

@@ -60,7 +60,7 @@ interface Env {
    */
   RP_NAME?: string;
   /**
-   * Service Binding to the sync Worker. Wired by Terraform in Phase 7.
+   * Service Binding to the sync Worker. Declared in wrangler.toml.
    * Absent locally + in tests; POST /api/sync/trigger 503s when missing.
    */
   SYNC?: Fetcher;

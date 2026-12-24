@@ -11,6 +11,10 @@ terraform {
       # placeholder, worker.js), but wrangler uploads the real bundle under its
       # own name. Capped below 5.25.0 until a release fixes it (#197).
       #
+      # The Workers are now `cloudflare_worker`, which 5.25+ can refresh, but the
+      # cap stays until the import below is applied: until then, state still holds
+      # the old resource.
+      #
       # The committed .terraform.lock.hcl pins 5.24.0, the last version proven
       # against live state. Bump it only after a plan succeeds against a
       # real deployment: CI's validate can't catch a refresh
@@ -38,6 +42,20 @@ provider "cloudflare" {
   api_token = var.cloudflare_api_token
 }
 
+# One-shot: adopt the Workers a previous release created with
+# `cloudflare_workers_script`. Remove both blocks once applied. They fail on a
+# new deployment, which has no Workers to import. The Workers API accepts a
+# Worker's name as its ID.
+import {
+  to = module.fluxtube.cloudflare_worker.sync
+  id = format("%s/fluxtube-%s-sync", var.cloudflare_account_id, var.instance_id)
+}
+
+import {
+  to = module.fluxtube.cloudflare_worker.dashboard
+  id = format("%s/fluxtube-%s-dashboard", var.cloudflare_account_id, var.instance_id)
+}
+
 module "fluxtube" {
   source = "../../_modules/fluxtube-environment"
 
@@ -48,28 +66,14 @@ module "fluxtube" {
   dashboard_domain = var.dashboard_domain
   history_window   = var.history_window
 
-  # Sync worker (env-managed mode overlap)
-  miniflux_url              = var.miniflux_url
-  category_playlist_mapping = var.category_playlist_mapping
-  sync_log_level            = var.sync_log_level
-  pass2_every_n_runs        = var.pass2_every_n_runs
-  external_request_limit    = var.external_request_limit
-  heartbeat_url             = var.heartbeat_url
-  heartbeat_url_auth        = var.heartbeat_url_auth
-  heartbeat_url_quota       = var.heartbeat_url_quota
-  cron_schedule             = var.cron_schedule
-  cron_enabled              = var.cron_enabled
+  # Sync Worker
+  cron_schedule = var.cron_schedule
+  cron_enabled  = var.cron_enabled
 
   # Dashboard worker
   dashboard_cron_schedule = var.dashboard_cron_schedule
   dashboard_cron_enabled  = var.dashboard_cron_enabled
   backup_retention_days   = var.backup_retention_days
-
-  # Observability
-  grafana_loki_url  = var.grafana_loki_url
-  grafana_loki_user = var.grafana_loki_user
-  grafana_otlp_url  = var.grafana_otlp_url
-  grafana_otlp_user = var.grafana_otlp_user
 }
 
 output "instance_id" {
