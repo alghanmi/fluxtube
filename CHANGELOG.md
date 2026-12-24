@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.2](https://github.com/alghanmi/fluxtube/compare/v1.3.1...v1.3.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **sync:** confirm removals and clean up after a deleted playlist ([#274](https://github.com/alghanmi/fluxtube/issues/274)) ([5e94ff7](https://github.com/alghanmi/fluxtube/commit/5e94ff75df090b4d395b4b0e1c93b662d6085fe1)), refs [#272](https://github.com/alghanmi/fluxtube/issues/272) [#273](https://github.com/alghanmi/fluxtube/issues/273)
+
 ## [1.3.1](https://github.com/alghanmi/fluxtube/compare/v1.3.0...v1.3.1) (2026-12-24)
 
 
