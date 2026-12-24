@@ -86,6 +86,7 @@ Pinned versions — don't drift without explicit instruction:
 │   ├── architecture.md                # design deep-dive (Pass 1/2, D1, dual-mode, crypto, backups)
 │   ├── observability.md               # LogQL + PromQL recipes, metric + alert reference, grafana sync workflow
 │   ├── setup.md                       # local-dev quick start
+│   ├── miniflux-filtering.md          # user guide: Miniflux categories + filter rules for FluxTube
 │   ├── encryption-keychain.md         # D1_KEYCHAIN shape + key rotation runbook
 │   └── grafana/
 │       ├── dashboards/                # JSON dashboards; pushed by scripts/sync-grafana.ts at deploy time
