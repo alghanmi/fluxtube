@@ -355,7 +355,7 @@ Deployment happens outside this repository. On a release, `release-please.yml` s
 1. Validate the payload: the ref must be a release tag (`vX.Y.Z`) that exists on this repo, the version must match it, and the checked-out commit must equal the payload's `sha`. Rejecting anything else (a branch, a `refs/pull/*` ref) before checkout is what limits a leaked dispatch token to redeploying an existing release.
 2. Check out this repo at the released tag for Terraform code, Worker source, the PWA and `docs/grafana/`.
 3. Run `terraform init` + `terraform apply` against this repo's HCL.
-4. Read resource names and IDs back from `terraform output` (`sync_worker_name`, `dashboard_worker_name`, `d1_database_name`/`_id`, `backup_bucket_name`, `pages_project_name`) and write them into both `wrangler.toml`s. `wrangler deploy` re-uploads bindings from the file, so the placeholders must never reach it.
+4. Read resource names and IDs back from `terraform output` (`sync_worker_name`, `dashboard_worker_name`, `d1_database_name`/`_id`, `backup_bucket_name`, `pages_project_name`) and write them into both `wrangler.toml`s, including `sync_worker_name` as the `service` of the dashboard's `SYNC` binding ("Sync now" returns 503 without it). `wrangler deploy` re-uploads bindings from the file, so the placeholders must never reach it.
 5. Apply D1 migrations (`wrangler d1 migrations apply --remote`) **before** any code that depends on them.
 6. Deploy both Workers: `wrangler deploy --name <output> --keep-vars --define VERSION:'"X.Y.Z"'`. `--name` is mandatory — the committed names are placeholders.
 7. Build `dashboard/` and deploy it with `wrangler pages deploy` (which also bundles the `/api/*` Pages Function).
