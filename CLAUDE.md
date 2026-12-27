@@ -101,7 +101,7 @@ Pinned versions — don't drift without explicit instruction:
 │   │   ├── variables.tf               # var.instance_id (required), var.dashboard_domain, ...
 │   │   ├── outputs.tf
 │   │   ├── versions.tf                # required_version + provider constraint
-│   │   └── locals.tf                  # local.prefix = "fluxtube-${var.instance_id}", plain_text bindings
+│   │   └── locals.tf                  # local.prefix = "fluxtube-${var.instance_id}"
 │   └── environments/production/
 │       ├── main.tf                    # fully partial s3 backend
 │       ├── variables.tf
@@ -136,7 +136,7 @@ Pinned versions — don't drift without explicit instruction:
     ├── sync/
     │   ├── package.json               # @fluxtube/sync
     │   ├── tsconfig.json
-    │   ├── wrangler.toml              # placeholder D1 UUID; Terraform sets the real binding
+    │   ├── wrangler.toml              # placeholder D1 UUID; the deploy fills in the real one
     │   ├── vitest.config.ts
     │   ├── .dev.vars.example
     │   ├── migrations/
@@ -165,7 +165,7 @@ Pinned versions — don't drift without explicit instruction:
     └── dashboard/
         ├── package.json               # @fluxtube/dashboard
         ├── tsconfig.json
-        ├── wrangler.toml              # placeholder D1 UUID + R2 bucket; Terraform sets real bindings
+        ├── wrangler.toml              # placeholder D1 UUID + R2 bucket; the deploy fills them in
         ├── vitest.config.ts
         └── src/
             ├── index.ts               # Hono app + scheduled handler (nightly R2 backup)
@@ -190,11 +190,11 @@ Pinned versions — don't drift without explicit instruction:
 - **No barrel files** (`index.ts` re-exports) except the Worker entrypoints. Import from source files directly.
 - **Logging**: One JSON line per significant event. Required fields: `ts`, `level`, `event`, `version`, `instance_id`. No `console.log` outside `logger.ts`.
 - **Versioning surface**: The build-time `VERSION` constant (declared in each Worker's `src/globals.d.ts`) is replaced by wrangler `--define VERSION:'"X.Y.Z"'` at deploy. It stamps every log line, Loki stream label, and OTLP `service.version` resource attribute.
-- **Instance surface**: `INSTANCE_ID` is a plain_text binding on both Workers (set by Terraform from `var.instance_id`). It labels every log line + metric so a single Grafana stack can host multiple FluxTube instances.
+- **Instance surface**: `INSTANCE_ID` is a plain_text binding on both Workers (passed by the deploy with `--var`, equal to `var.instance_id`). It labels every log line + metric so a single Grafana stack can host multiple FluxTube instances.
 - **Testing**: Vitest with `@cloudflare/vitest-plugin` (Workers) or happy-dom (dashboard islands). Mock `fetch` via `vi.stubGlobal`. No live network calls in CI.
 - **No `any`**. Use `unknown` for external JSON, narrow with type guards.
 - **Terraform**: `terraform fmt -recursive` clean at all times. CI enforces.
-- **No real identifiers in tracked files**: D1 UUID + R2 bucket name in both `wrangler.toml`s are placeholders; Terraform sets the real bindings. No backend bucket name, no account ID, no real instance URL anywhere committed.
+- **No real identifiers in tracked files**: D1 UUID + R2 bucket name in both `wrangler.toml`s are placeholders; the deploy fills in the real values. No backend bucket name, no account ID, no real instance URL anywhere committed.
 - **Issues are published documents.** This repo is public, so an issue is indexed, quoted in notification email, and permanent — editing it does not unsend the mail. The same scrubbing that applies to commits and PRs applies to issue titles, bodies, and comments, and issues are the easiest surface to get wrong because prose invites explaining _how things work_. Never name a vault item or field, quote deploy-side config, or describe where the trust boundary sits. **File the symptom here and keep the mechanism out of this repository.** Before opening one, re-read it asking what it tells an attacker that they did not already know.
 
 ## Documentation
@@ -220,7 +220,8 @@ Real account and resource IDs, Worker secrets, the deploy pipeline, the secrets 
 
 ## Operational notes worth knowing
 
-- **Both `wrangler.toml`s carry placeholders**. `workers/sync/wrangler.toml`'s `database_id` and `workers/dashboard/wrangler.toml`'s `database_id` + `r2_buckets[].bucket_name` + `services[].service` (`SYNC`) are all placeholders. Terraform sets the real bindings on `cloudflare_workers_script.{sync,dashboard}`; a deploy writes the real values in from `terraform output` immediately before `wrangler deploy` because `--keep-vars` covers `vars`, not bindings.
+- **Both `wrangler.toml`s carry placeholders**. `workers/sync/wrangler.toml`'s `database_id` and `workers/dashboard/wrangler.toml`'s `database_id` + `r2_buckets[].bucket_name` + `services[].service` (`SYNC`) are all placeholders. A deploy writes the real values in from `terraform output` immediately before `wrangler deploy`.
+- **Terraform creates the Workers; wrangler fills them.** `cloudflare_worker.{sync,dashboard}` holds the name, logging and workers.dev settings. The bundle, compatibility settings, bindings and plain-text vars (`--var`) come from `wrangler deploy`, and secrets from `wrangler secret put`. Never go back to `cloudflare_workers_script`: it downloads the bundle on every refresh (#197). The `[observability]` tables in both `wrangler.toml`s mirror the Terraform object; change both together.
 - **YouTube OAuth refresh tokens no longer expire on a fixed cycle** — the Google Cloud OAuth app is published to In Production (Google-verified). The dashboard's `/api/auth/youtube` flow is the canonical path for minting refresh tokens; they land in D1 encrypted under `config.youtube_refresh_token`. The old `scripts/oauth-bootstrap.ts` local-CLI flow was retired in v1.
 - **D1-managed vs env-managed config.** The sync Worker's `runtime_config.ts` checks for `config.config_mode = 'd1'` (written at first claim; migration `0003` backfills it) or, failing that, an `admin_passkey` row. The flag is what keeps a recovery wipe of `admin_passkey` from flipping sync back to env bindings. If D1-managed → all runtime config is read from D1 (one Miniflux instance — the API refuses a second, see #179 — encrypted YouTube token, per-mapping `skip_shorts`). If no → legacy `CATEGORY_PLAYLIST_MAPPING` + `MINIFLUX_*` env bindings still work (single-Miniflux). A claimed dashboard is D1-managed; the env-managed path exists for cold-start / recovery.
 - **Encryption at rest.** Every sensitive D1 column has a `_ct` / `_iv` / `_kv` triple. AES-GCM under a JSON keychain in the `D1_KEYCHAIN` Worker secret. Rotation: add the new version as `current` (keep the old one) on both Workers, then `POST /api/config/rotate-keys` or Settings → Encryption (all-or-nothing), then drop the old version. See `docs/encryption-keychain.md`.

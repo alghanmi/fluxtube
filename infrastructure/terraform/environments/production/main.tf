@@ -11,6 +11,11 @@ terraform {
       # placeholder, worker.js), but wrangler uploads the real bundle under its
       # own name. Capped below 5.25.0 until a release fixes it (#197).
       #
+      # The Workers are now `cloudflare_worker`, which doesn't read the bundle, so
+      # the cap can go once a plan on a newer version comes back clean. State from
+      # an older release still holds the old resource until it is migrated (see
+      # the README's upgrade section).
+      #
       # The committed .terraform.lock.hcl pins 5.24.0, the last version proven
       # against live state. Bump it only after a plan succeeds against a
       # real deployment: CI's validate can't catch a refresh
@@ -48,28 +53,14 @@ module "fluxtube" {
   dashboard_domain = var.dashboard_domain
   history_window   = var.history_window
 
-  # Sync worker (env-managed mode overlap)
-  miniflux_url              = var.miniflux_url
-  category_playlist_mapping = var.category_playlist_mapping
-  sync_log_level            = var.sync_log_level
-  pass2_every_n_runs        = var.pass2_every_n_runs
-  external_request_limit    = var.external_request_limit
-  heartbeat_url             = var.heartbeat_url
-  heartbeat_url_auth        = var.heartbeat_url_auth
-  heartbeat_url_quota       = var.heartbeat_url_quota
-  cron_schedule             = var.cron_schedule
-  cron_enabled              = var.cron_enabled
+  # Sync Worker
+  cron_schedule = var.cron_schedule
+  cron_enabled  = var.cron_enabled
 
   # Dashboard worker
   dashboard_cron_schedule = var.dashboard_cron_schedule
   dashboard_cron_enabled  = var.dashboard_cron_enabled
   backup_retention_days   = var.backup_retention_days
-
-  # Observability
-  grafana_loki_url  = var.grafana_loki_url
-  grafana_loki_user = var.grafana_loki_user
-  grafana_otlp_url  = var.grafana_otlp_url
-  grafana_otlp_user = var.grafana_otlp_user
 }
 
 output "instance_id" {

@@ -35,19 +35,16 @@ VERSION = "\"0.0.0-dev\""
 # `wrangler dev --test-scheduled` and hit `/cdn-cgi/local/scheduled`.
 
 # ── Non-secret vars ───────────────────────────────────────────────────────────
-# Vars are owned by Terraform (set as plain_text bindings on the script
-# resource from GitHub environment variables). The deploy workflow runs
-# `wrangler deploy --keep-vars` so wrangler never clobbers them.
+# Passed on each deploy with `wrangler deploy --var` (the README lists them),
+# because their values belong to one deployment. `--keep-vars` keeps any that a
+# deploy leaves out.
 #
 # For local `wrangler dev`, put placeholder values in `.dev.vars` alongside
 # the secrets — wrangler dev loads vars and secrets identically from that
 # file.
 
 # ── D1 binding ────────────────────────────────────────────────────────────────
-# Terraform declares the real binding on `cloudflare_workers_script.sync`
-# (infrastructure/terraform/_modules/fluxtube-environment/worker_sync.tf).
-# `wrangler deploy` re-uploads bindings from THIS file, though, so the deploy
-# pipeline rewrites `database_name` + `database_id` from Terraform outputs
+# `wrangler deploy` uploads bindings from THIS file, so the deploy pipeline rewrites `database_name` + `database_id` from Terraform outputs
 # immediately before deploying. The values below are placeholders.
 #
 # For local `wrangler dev --remote`: copy this file to a personal

@@ -9,13 +9,13 @@ output "prefix" {
 }
 
 output "sync_worker_name" {
-  description = "Name of the deployed sync Worker script."
-  value       = cloudflare_workers_script.sync.script_name
+  description = "Name of the deployed sync Worker."
+  value       = cloudflare_worker.sync.name
 }
 
 output "dashboard_worker_name" {
-  description = "Name of the deployed dashboard Worker script."
-  value       = cloudflare_workers_script.dashboard.script_name
+  description = "Name of the deployed dashboard Worker."
+  value       = cloudflare_worker.dashboard.name
 }
 
 output "d1_database_id" {

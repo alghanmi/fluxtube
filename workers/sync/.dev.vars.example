@@ -3,10 +3,9 @@
 #
 # In production:
 #   - Secrets (the 5 below) are set with `wrangler secret put --name <worker>`.
-#   - Non-secret vars (MINIFLUX_URL, CATEGORY_PLAYLIST_MAPPING, etc.) are set
-#     by Terraform as plain_text bindings; `wrangler deploy --keep-vars`
-#     preserves them across deploys.
-# See docs/secrets-management.md for the full model.
+#   - Non-secret vars (MINIFLUX_URL, CATEGORY_PLAYLIST_MAPPING, etc.) are
+#     passed on each deploy with `wrangler deploy --var`.
+# The README lists both.
 
 # ── Secrets (always required locally) ─────────────────────────────────────────
 MINIFLUX_API_TOKEN="paste-miniflux-api-token-here"
@@ -16,7 +15,7 @@ YOUTUBE_REFRESH_TOKEN="paste-youtube-refresh-token-from-oauth-bootstrap-here"
 # Bearer token gating POST /sync and GET /audit — generate with `openssl rand -base64 32`.
 MANUAL_TRIGGER_TOKEN="paste-32-byte-random-token-here"
 
-# ── Non-secret vars (for local `wrangler dev` — production sets via Terraform) ─
+# ── Non-secret vars (for local `wrangler dev` — production passes them with --var) ─
 MINIFLUX_URL="https://reader.miniflux.app"
 # Each mapping entry may set `skip_shorts: true` to mark /shorts/ entries
 # read in Miniflux without ever adding them to the playlist. URL-based
