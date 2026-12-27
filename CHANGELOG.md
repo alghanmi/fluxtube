@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2](https://github.com/alghanmi/fluxtube/compare/v1.4.1...v1.4.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **terraform:** support current Cloudflare provider releases ([#286](https://github.com/alghanmi/fluxtube/issues/286)) ([8f74f8e](https://github.com/alghanmi/fluxtube/commit/8f74f8e090a61473b0573600708ac238994b6a7e)), refs [#197](https://github.com/alghanmi/fluxtube/issues/197)
+
 ## [1.4.1](https://github.com/alghanmi/fluxtube/compare/v1.4.0...v1.4.1) (2026-12-24)
 
 
