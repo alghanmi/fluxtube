@@ -51,6 +51,33 @@ variable "cron_enabled" {
   default     = true
 }
 
+variable "sync_subdomain" {
+  description = "Optional name for the sync Worker's operator endpoints, without the zone (e.g. \"fluxtube-sync\" → \"fluxtube-sync.example.com\"). Empty = workers.dev only."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.sync_subdomain == "" || can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.sync_subdomain))
+    error_message = "sync_subdomain must be a single lowercase DNS label with no dots. The zone name is added for you."
+  }
+
+  validation {
+    condition     = var.sync_subdomain == "" || var.cloudflare_zone_id != ""
+    error_message = "sync_subdomain needs cloudflare_zone_id, the zone to create the hostname in."
+  }
+}
+
+variable "cloudflare_zone_id" {
+  description = "Zone for sync_subdomain. The zone's name is read from Cloudflare. Unused while sync_subdomain is empty."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.cloudflare_zone_id == "" || can(regex("^[0-9a-f]{32}$", var.cloudflare_zone_id))
+    error_message = "cloudflare_zone_id must be the 32-character hex zone ID, not the zone's name."
+  }
+}
+
 # ── Dashboard worker (Phase 7 additions) ─────────────────────────────────────
 
 variable "dashboard_cron_schedule" {

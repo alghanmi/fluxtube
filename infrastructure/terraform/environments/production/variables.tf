@@ -1,5 +1,5 @@
 variable "cloudflare_api_token" {
-  description = "Cloudflare API token scoped to Workers, D1, R2, and Pages. Sourced from CLOUDFLARE_API_TOKEN secret."
+  description = "Cloudflare API token scoped to Workers, D1, R2, and Pages, plus Workers Routes on the zone when sync_subdomain is set. Sourced from CLOUDFLARE_API_TOKEN secret."
   type        = string
   sensitive   = true
 }
@@ -39,6 +39,18 @@ variable "cron_enabled" {
   description = "Whether to create the sync Worker's cron trigger."
   type        = bool
   default     = true
+}
+
+variable "sync_subdomain" {
+  description = "Optional single-label name for the sync Worker's operator endpoints, without the zone. Empty = workers.dev only."
+  type        = string
+  default     = ""
+}
+
+variable "cloudflare_zone_id" {
+  description = "Zone for sync_subdomain. Unused while that is empty."
+  type        = string
+  default     = ""
 }
 
 # ── Dashboard worker (Phase 7) ───────────────────────────────────────────────

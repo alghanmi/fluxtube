@@ -107,6 +107,7 @@ Wrangler dev reads `.dev.vars` automatically when running `wrangler dev --remote
 cd infrastructure/terraform/_modules/fluxtube-environment
 terraform init -backend=false
 terraform validate
+terraform test   # the provider is mocked, so no credentials
 ```
 
 `terraform fmt -check -recursive` from the root keeps formatting consistent. CI enforces both on every PR.
@@ -131,12 +132,12 @@ docs: clarify the skip_shorts behavior in the README
 
 ## Submitting changes
 
-Standard GitHub flow: fork, branch, PR. CI runs the checks above on every PR via `pr-checks.yml`. For Terraform changes, `terraform-check.yml` runs `fmt -check` + `validate`.
+Standard GitHub flow: fork, branch, PR. CI runs the checks above on every PR via `pr-checks.yml`. For Terraform changes, `terraform-check.yml` runs `fmt -check`, `validate` and `terraform test`.
 
 PRs that touch:
 
 - `workers/**` or `dashboard/**` → must keep tests green; new features need new tests
-- `infrastructure/terraform/**` → must pass `terraform fmt -check -recursive` + `validate`
+- `infrastructure/terraform/**` → must pass `terraform fmt -check -recursive`, `validate` and `terraform test`
 - `docs/grafana/**` → JSON files are pushed to Grafana on the next release; validate locally with `jq empty` before pushing
 
 See [`CLAUDE.md`](../CLAUDE.md) for code conventions and the deeper architecture.
