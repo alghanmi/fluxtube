@@ -4,23 +4,10 @@ terraform {
   required_providers {
     cloudflare = {
       source = "cloudflare/cloudflare"
-      # 5.25.0 and 5.26.0 can't refresh a wrangler-deployed
-      # cloudflare_workers_script: "main script part "worker.js" is missing
-      # from multipart response". 5.25.0 changed how the resource reads the
-      # multipart upload; it now looks for the part named by main_module (our
-      # placeholder, worker.js), but wrangler uploads the real bundle under its
-      # own name. Capped below 5.25.0 until a release fixes it (#197).
-      #
-      # The Workers are now `cloudflare_worker`, which doesn't read the bundle, so
-      # the cap can go once a plan on a newer version comes back clean. State from
-      # an older release still holds the old resource until it is migrated (see
-      # the README's upgrade section).
-      #
-      # The committed .terraform.lock.hcl pins 5.24.0, the last version proven
-      # against live state. Bump it only after a plan succeeds against a
-      # real deployment: CI's validate can't catch a refresh
-      # failure, which is how the 5.25.0 bump (#192) got merged.
-      version = "~> 5.21, < 5.25.0"
+      # The committed .terraform.lock.hcl pins the exact version. Bump it only
+      # after a plan succeeds against a real deployment: CI's validate can't
+      # catch a refresh failure, which is how a broken bump (#192) got merged.
+      version = "~> 5.30"
     }
   }
 

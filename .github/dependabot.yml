@@ -56,13 +56,8 @@ updates:
     groups:
       minor-and-patch:
         update-types: ['minor', 'patch']
-    # cloudflare/cloudflare >= 5.25.0 can't refresh wrangler-deployed Worker
-    # scripts (see environments/production/main.tf, #197). Revisit when a
-    # release fixes it. Any bump needs `make plan` against production before
-    # merge, since CI only validates — #192 (5.25.0) went green and broke plan.
-    ignore:
-      - dependency-name: 'cloudflare/cloudflare'
-        versions: ['>= 5.25.0']
+    # Any provider bump needs a plan against a real deployment before merge.
+    # CI only validates: #192 went green and broke the refresh.
 
   - package-ecosystem: 'terraform'
     directory: '/infrastructure/terraform/_modules/fluxtube-environment'
