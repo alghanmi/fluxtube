@@ -19,11 +19,10 @@ updates:
       typescript-eslint:
         patterns:
           - '@typescript-eslint/*'
-    # TypeScript major bumps need a coordinated upgrade across every
-    # workspace (root, workers/sync, workers/dashboard, dashboard,
-    # site, scripts) plus a review of tsconfig + libcheck output.
-    # Dedicated PRs for those; weekly Dependabot bumps stay on the
-    # current major.
+    # Every workspace is on TypeScript 7. The root stays on 6 because
+    # typescript-eslint loads it and refuses to start on 7 (its peer range
+    # is <6.1.0). Move the root when typescript-eslint accepts 7 (#107).
+    # Later majors also need a dedicated PR across all workspaces.
     ignore:
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']

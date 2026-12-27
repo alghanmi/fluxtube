@@ -43,7 +43,7 @@ See `docs/architecture.md` for the deeper algorithmic dive (Pass 1 / Pass 2, D1 
 Pinned versions — don't drift without explicit instruction:
 
 - **Runtime:** Cloudflare Workers (V8 isolate, not Node.js) — two Workers, one D1 shared, one R2 backups bucket
-- **Language:** TypeScript 6.x in strict mode
+- **Language:** TypeScript 7.x in strict mode in every workspace. The root stays on 6.x for `typescript-eslint` only (#107). `dashboard` and `site` type-check `.astro` files with plain `tsc` through `@astrojs/ts-content-mapper`; `astro check` does not run on TypeScript 7
 - **State:** Cloudflare D1 (SQLite)
 - **Scheduling:** Cloudflare Cron Triggers (sync `*/30`, dashboard `15 4` for backups)
 - **Monorepo:** pnpm workspaces — `workers/sync`, `workers/dashboard`, `dashboard`, `site`, `scripts`
