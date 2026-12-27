@@ -11,9 +11,10 @@ terraform {
       # placeholder, worker.js), but wrangler uploads the real bundle under its
       # own name. Capped below 5.25.0 until a release fixes it (#197).
       #
-      # The Workers are now `cloudflare_worker`, which 5.25+ can refresh, but the
-      # cap stays until the import below is applied: until then, state still holds
-      # the old resource.
+      # The Workers are now `cloudflare_worker`, which doesn't read the bundle, so
+      # the cap can go once a plan on a newer version comes back clean. State from
+      # an older release still holds the old resource until it is migrated (see
+      # the README's upgrade section).
       #
       # The committed .terraform.lock.hcl pins 5.24.0, the last version proven
       # against live state. Bump it only after a plan succeeds against a
@@ -40,20 +41,6 @@ terraform {
 
 provider "cloudflare" {
   api_token = var.cloudflare_api_token
-}
-
-# One-shot: adopt the Workers a previous release created with
-# `cloudflare_workers_script`. Remove both blocks once applied. They fail on a
-# new deployment, which has no Workers to import. The Workers API accepts a
-# Worker's name as its ID.
-import {
-  to = module.fluxtube.cloudflare_worker.sync
-  id = format("%s/fluxtube-%s-sync", var.cloudflare_account_id, var.instance_id)
-}
-
-import {
-  to = module.fluxtube.cloudflare_worker.dashboard
-  id = format("%s/fluxtube-%s-dashboard", var.cloudflare_account_id, var.instance_id)
 }
 
 module "fluxtube" {

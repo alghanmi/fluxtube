@@ -163,7 +163,23 @@ The same steps, with the reasoning for each, are in [`docs/architecture.md`](./d
 
 #### Upgrading a deployment made before the `cloudflare_worker` migration
 
-Older releases managed both Workers as `cloudflare_workers_script`. Move to `cloudflare_worker` once, by hand, with a plan you have read. It must say `2 to import, 0 to add, 0 to change, 0 to destroy`, and list both `cloudflare_workers_script` resources as no longer managed. Stop if anything would be destroyed or replaced. Applying it changes only Terraform state, and a second plan should then report no changes.
+Older releases managed both Workers as `cloudflare_workers_script`. Move to `cloudflare_worker` once, by hand, before deploying this release. Skip this on a new deployment.
+
+Add these blocks to `environments/production/main.tf` in your checkout. They adopt the Workers you already have:
+
+```hcl
+import {
+  to = module.fluxtube.cloudflare_worker.sync
+  id = format("%s/fluxtube-%s-sync", var.cloudflare_account_id, var.instance_id)
+}
+
+import {
+  to = module.fluxtube.cloudflare_worker.dashboard
+  id = format("%s/fluxtube-%s-dashboard", var.cloudflare_account_id, var.instance_id)
+}
+```
+
+Then run a plan and read it. It must say `2 to import, 0 to add, 0 to change, 0 to destroy`, and list both `cloudflare_workers_script` resources as no longer managed. Stop if anything would be destroyed or replaced. Applying it changes only Terraform state, and a second plan should then report no changes. Remove the blocks afterwards. Without them, a plan would try to create Workers that already exist.
 
 ### Automating it
 
