@@ -50,7 +50,7 @@ Pinned versions — don't drift without explicit instruction:
 - **Dashboard API:** Hono on the Worker; `@simplewebauthn/server` for passkeys; `zod` for backup schema validation
 - **Dashboard PWA:** Astro 7.x + Preact islands, calls the dashboard Worker via Service Binding from Pages
 - **Encryption:** Web Crypto AES-GCM with a JSON keychain (`D1_KEYCHAIN` secret), key-versioned + rotatable
-- **IaC:** Terraform >= 1.10 (the S3 backend's `use_lockfile`) with Cloudflare provider `~> 5.21`, held below 5.25.0 in the production root — resource names prefixed with `var.instance_id`
+- **IaC:** Terraform >= 1.10 (the S3 backend's `use_lockfile`) with Cloudflare provider `~> 5.30` in the production root, exact version in the lock file — resource names prefixed with `var.instance_id`
 - **Terraform state:** CF R2 via the S3 backend (fully partial — all values supplied at `terraform init` time)
 - **CI/CD:** GitHub Actions
 - **Versioning & releases:** SemVer 1.x via [release-please](https://github.com/googleapis/release-please) reading Conventional Commits. `bump-minor-pre-major` was dropped when v1.0.0 shipped.
