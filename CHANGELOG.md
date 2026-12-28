@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/alghanmi/fluxtube/compare/v1.4.2...v1.5.0) (2026-12-28)
+
+
+### Features
+
+* **terraform:** add an optional custom domain for the sync endpoints ([#289](https://github.com/alghanmi/fluxtube/issues/289)) ([754c79d](https://github.com/alghanmi/fluxtube/commit/754c79d7f2740aa9b57835b98df2a594e183f0c1)), refs [#108](https://github.com/alghanmi/fluxtube/issues/108)
+
 ## [1.4.2](https://github.com/alghanmi/fluxtube/compare/v1.4.1...v1.4.2) (2026-12-27)
 
 
