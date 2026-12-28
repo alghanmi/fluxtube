@@ -43,6 +43,17 @@ export function attachMinifluxCategoriesRoutes(
     const row = await new MinifluxInstancesRepo(c.env.DB).get(instanceId);
     if (!row) return c.json({ error: 'instance_not_found' }, 404);
 
+    // Backups never contain the token, so a restored instance has none.
+    if (row.apiTokenCt === '') {
+      return c.json(
+        {
+          error: 'api_token_missing',
+          message: 'This Miniflux instance has no API token yet. Enter it in Settings.',
+        },
+        409,
+      );
+    }
+
     let apiToken: string;
     try {
       const keychain = parseKeychain(c.env.D1_KEYCHAIN);

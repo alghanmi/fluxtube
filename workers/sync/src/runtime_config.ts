@@ -118,6 +118,14 @@ async function loadFromD1(env: Env): Promise<NormalizedRuntimeConfig> {
   if (!instance)
     throw new Error('unreachable: miniflux_instances list is empty after length check');
 
+  // A restore leaves the token empty: backups never contain it. Without this
+  // check the decrypt error would send the operator to the keychain instead.
+  if (instance.apiTokenCt === '') {
+    throw new Error(
+      'D1-managed mode: the Miniflux instance has no API token, as after restoring a backup. Enter it in the dashboard (Settings) before the next cron tick.',
+    );
+  }
+
   const minifluxApiToken = await decrypt(
     { ct: instance.apiTokenCt, iv: instance.apiTokenIv, kv: instance.apiTokenKv },
     keychain,
