@@ -10,22 +10,21 @@
     "start": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "check": "astro check",
+    "check": "astro sync && tsc --noEmit --runExternalCode",
     "astro": "astro",
-    "typecheck": "astro check",
-    "lint": "echo 'astro check covers it'",
+    "typecheck": "astro sync && tsc --noEmit --runExternalCode",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@astrojs/check": "^0.9.12",
     "@astrojs/preact": "^6.1.7",
+    "@astrojs/ts-content-mapper": "^0.2.1",
     "@fontsource-variable/fraunces": "5.3.2",
     "@fontsource/ibm-plex-mono": "5.3.2",
     "@simplewebauthn/browser": "^14.2.0",
     "astro": "^7.5.3",
     "preact": "^11.3.0",
-    "typescript": "^6.0.3"
+    "typescript": "^7.1.2"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",
