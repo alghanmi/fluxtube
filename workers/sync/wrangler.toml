@@ -11,7 +11,10 @@ compatibility_flags = ["nodejs_compat"]
 # Expose the operator endpoints (`POST /sync`, `GET /audit` — see router.ts)
 # on the workers.dev subdomain; operator scripts call them directly. Every
 # request is Bearer-checked (`MANUAL_TRIGGER_TOKEN`) before anything else
-# runs. Move to a custom domain later — see #108.
+# runs. Must match `subdomain` on `cloudflare_worker.sync` in Terraform.
+#
+# A custom domain is Terraform's (`sync_subdomain`). Don't add `routes` here:
+# without them, `wrangler deploy` leaves custom domains alone.
 workers_dev = true
 # Preview URLs serve every uploaded version, old ones included. Unset, the API
 # default decides.

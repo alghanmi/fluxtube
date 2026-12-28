@@ -13,6 +13,11 @@ output "sync_worker_name" {
   value       = cloudflare_worker.sync.name
 }
 
+output "sync_domain" {
+  description = "Custom hostname of the sync Worker's operator endpoints. Null when none is configured."
+  value       = one(cloudflare_workers_custom_domain.sync[*].hostname)
+}
+
 output "dashboard_worker_name" {
   description = "Name of the deployed dashboard Worker."
   value       = cloudflare_worker.dashboard.name

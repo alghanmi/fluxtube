@@ -53,13 +53,14 @@ flowchart LR
   dash -. "optional" .-> obs
 ```
 
-| Resource                                                                                 | Created by                              | Notes                                                                                      |
-| ---------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------ |
-| D1 database, both Worker entities, cron triggers, R2 bucket and lifecycle, Pages project | Terraform (`infrastructure/terraform/`) | Every name is prefixed `fluxtube-<instance_id>`, so one account can host several instances |
-| Worker code                                                                              | `wrangler deploy`                       | `--name` from `terraform output`; the committed names and IDs are placeholders             |
-| Worker secrets                                                                           | `wrangler secret put`                   | Never in Terraform state                                                                   |
-| D1 schema                                                                                | `wrangler d1 migrations apply`          | `workers/sync/migrations/`, applied before the code that needs them                        |
-| Dashboard static site                                                                    | `wrangler pages deploy`                 | Bundles the `/api/*` Pages Function                                                        |
+| Resource                                                                                 | Created by                              | Notes                                                                                         |
+| ---------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| D1 database, both Worker entities, cron triggers, R2 bucket and lifecycle, Pages project | Terraform (`infrastructure/terraform/`) | Every name is prefixed `fluxtube-<instance_id>`, so one account can host several instances    |
+| Custom domain for the sync Worker (optional)                                             | Terraform                               | Set `sync_subdomain` and `cloudflare_zone_id`. Cloudflare adds the DNS record and certificate |
+| Worker code                                                                              | `wrangler deploy`                       | `--name` from `terraform output`; the committed names and IDs are placeholders                |
+| Worker secrets                                                                           | `wrangler secret put`                   | Never in Terraform state                                                                      |
+| D1 schema                                                                                | `wrangler d1 migrations apply`          | `workers/sync/migrations/`, applied before the code that needs them                           |
+| Dashboard static site                                                                    | `wrangler pages deploy`                 | Bundles the `/api/*` Pages Function                                                           |
 
 ## Local development
 
@@ -136,6 +137,21 @@ Plain-text vars, passed on every deploy as `wrangler deploy --var NAME:value`. L
 | `MINIFLUX_URL`, `CATEGORY_PLAYLIST_MAPPING`                                      | sync      | Only in env-managed mode; a claimed dashboard keeps both in D1                                    |
 
 Key rotation is in [`docs/encryption-keychain.md`](./docs/encryption-keychain.md).
+
+### A stable URL for `POST /sync` and `GET /audit` (optional)
+
+Both endpoints are on the sync Worker's `workers.dev` address. To also serve them on a hostname of your own, set two Terraform inputs:
+
+- `sync_subdomain`: one label with no dots, for example `fluxtube-sync`. On the zone `example.com` that gives `fluxtube-sync.example.com`.
+- `cloudflare_zone_id`: the zone's ID. Terraform reads the zone's name from Cloudflare.
+
+Before you apply:
+
+- The API token needs **Zone → Workers Routes → Edit** on that zone.
+- The hostname must be free. Cloudflare refuses one that already has a CNAME record, and creates the DNS record and certificate itself.
+- The hostname will appear in public certificate logs. Both endpoints still require the bearer token.
+
+`terraform output sync_domain` prints the result. The `workers.dev` address keeps working. Leave `routes` out of `wrangler.toml`: Terraform owns the hostname, and a deploy without `routes` doesn't touch it.
 
 ### Deploying a release
 
@@ -224,7 +240,7 @@ Every log line and metric carries `version` and `instance_id`, so one Grafana st
 | Workflow              | Runs on                                 | Does                                                                          |
 | --------------------- | --------------------------------------- | ----------------------------------------------------------------------------- |
 | `pr-checks.yml`       | PR                                      | `pnpm docs:check`, Prettier check, typecheck, lint, test, build, `pnpm audit` |
-| `terraform-check.yml` | PR touching `infrastructure/terraform/` | `terraform fmt -check` + `validate`, no credentials                           |
+| `terraform-check.yml` | PR touching `infrastructure/terraform/` | `terraform fmt -check`, `validate` and the module's tests, no credentials     |
 | `release-please.yml`  | push to `main`                          | Maintains the release PR; on a release, fires the deploy dispatch             |
 | `notify-deploy.yml`   | manual, with a tag                      | Re-sends the deploy dispatch for an existing release                          |
 

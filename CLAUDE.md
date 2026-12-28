@@ -78,7 +78,7 @@ Pinned versions — don't drift without explicit instruction:
 ├── .github/
 │   ├── workflows/
 │   │   ├── pr-checks.yml              # PR: typecheck + lint + test + audit across workspaces
-│   │   ├── terraform-check.yml        # PR: terraform fmt + validate
+│   │   ├── terraform-check.yml        # PR: terraform fmt + validate + test
 │   │   ├── release-please.yml         # push to main → release PR
 │   │   └── notify-deploy.yml          # manual: re-send the deploy dispatch for an existing tag
 │   └── dependabot.yml
@@ -94,14 +94,15 @@ Pinned versions — don't drift without explicit instruction:
 ├── infrastructure/terraform/
 │   ├── _modules/fluxtube-environment/
 │   │   ├── d1.tf                      # cloudflare_d1_database name = fluxtube-<instance_id>
-│   │   ├── worker_sync.tf             # sync Worker + cron trigger (gated by var.cron_enabled)
+│   │   ├── worker_sync.tf             # sync Worker, cron trigger (gated by var.cron_enabled), optional custom domain
 │   │   ├── worker_dashboard.tf        # dashboard Worker + backup cron (gated by var.dashboard_cron_enabled)
 │   │   ├── r2.tf                      # backups bucket + 120-day lifecycle
 │   │   ├── pages.tf                   # Pages project + service binding to dashboard Worker
 │   │   ├── variables.tf               # var.instance_id (required), var.dashboard_domain, ...
 │   │   ├── outputs.tf
 │   │   ├── versions.tf                # required_version + provider constraint
-│   │   └── locals.tf                  # local.prefix = "fluxtube-${var.instance_id}"
+│   │   ├── locals.tf                  # local.prefix = "fluxtube-${var.instance_id}"
+│   │   └── tests/                     # terraform test, provider mocked, no credentials
 │   └── environments/production/
 │       ├── main.tf                    # fully partial s3 backend
 │       ├── variables.tf
@@ -206,7 +207,7 @@ Pinned versions — don't drift without explicit instruction:
 | Workflow              | Trigger                                       | What                                                                                                         |
 | --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `pr-checks.yml`       | PR                                            | docs:check + format check + typecheck + lint + test + build + audit across workspaces                        |
-| `terraform-check.yml` | PR with `infrastructure/terraform/**` changes | `terraform fmt -check` + `validate` (no creds needed)                                                        |
+| `terraform-check.yml` | PR with `infrastructure/terraform/**` changes | `terraform fmt -check` + `validate` + `terraform test` on the module (no creds needed)                       |
 | `release-please.yml`  | push to main                                  | Maintains the release PR; on a release, fires `repository_dispatch` `deploy-release` at `DEPLOY_TARGET_REPO` |
 | `notify-deploy.yml`   | manual `workflow_dispatch` (tag)              | Re-sends the same dispatch for an existing tag                                                               |
 
@@ -222,6 +223,7 @@ Real account and resource IDs, Worker secrets, the deploy pipeline, the secrets 
 
 - **Both `wrangler.toml`s carry placeholders**. `workers/sync/wrangler.toml`'s `database_id` and `workers/dashboard/wrangler.toml`'s `database_id` + `r2_buckets[].bucket_name` + `services[].service` (`SYNC`) are all placeholders. A deploy writes the real values in from `terraform output` immediately before `wrangler deploy`.
 - **Terraform creates the Workers; wrangler fills them.** `cloudflare_worker.{sync,dashboard}` holds the name, logging and workers.dev settings. The bundle, compatibility settings, bindings and plain-text vars (`--var`) come from `wrangler deploy`, and secrets from `wrangler secret put`. Never go back to `cloudflare_workers_script`: it downloads the bundle on every refresh (#197). The `[observability]` tables in both `wrangler.toml`s mirror the Terraform object; change both together.
+- **The sync Worker's custom domain is optional and Terraform's.** `sync_subdomain` + `cloudflare_zone_id` create it; empty means workers.dev only. Never add `routes` to `workers/sync/wrangler.toml`: `wrangler deploy` manages custom domains only when the file declares some.
 - **YouTube OAuth refresh tokens no longer expire on a fixed cycle** — the Google Cloud OAuth app is published to In Production (Google-verified). The dashboard's `/api/auth/youtube` flow is the canonical path for minting refresh tokens; they land in D1 encrypted under `config.youtube_refresh_token`. The old `scripts/oauth-bootstrap.ts` local-CLI flow was retired in v1.
 - **D1-managed vs env-managed config.** The sync Worker's `runtime_config.ts` checks for `config.config_mode = 'd1'` (written at first claim; migration `0003` backfills it) or, failing that, an `admin_passkey` row. The flag is what keeps a recovery wipe of `admin_passkey` from flipping sync back to env bindings. If D1-managed → all runtime config is read from D1 (one Miniflux instance — the API refuses a second, see #179 — encrypted YouTube token, per-mapping `skip_shorts`). If no → legacy `CATEGORY_PLAYLIST_MAPPING` + `MINIFLUX_*` env bindings still work (single-Miniflux). A claimed dashboard is D1-managed; the env-managed path exists for cold-start / recovery.
 - **Encryption at rest.** Every sensitive D1 column has a `_ct` / `_iv` / `_kv` triple. AES-GCM under a JSON keychain in the `D1_KEYCHAIN` Worker secret. Rotation: add the new version as `current` (keep the old one) on both Workers, then `POST /api/config/rotate-keys` or Settings → Encryption (all-or-nothing), then drop the old version. See `docs/encryption-keychain.md`.

@@ -1,8 +1,8 @@
 name: Terraform check
 
-# Format + validation on every PR touching infrastructure/terraform/**.
+# Format, validation and module tests on every PR touching infrastructure/terraform/**.
 # No credentials needed — `terraform validate` doesn't require a backend
-# init when run with `-backend=false`.
+# init when run with `-backend=false`, and the tests mock the provider.
 #
 # Actual plan/apply happens outside this repository, where the operational
 # secrets live.
@@ -41,6 +41,10 @@ jobs:
         run: |
           terraform init -backend=false
           terraform validate -no-color
+
+      - name: Terraform test (module)
+        working-directory: infrastructure/terraform/_modules/fluxtube-environment
+        run: terraform test -no-color
 
       - name: Terraform validate (production env)
         working-directory: infrastructure/terraform/environments/production

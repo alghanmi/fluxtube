@@ -44,6 +44,10 @@ module "fluxtube" {
   cron_schedule = var.cron_schedule
   cron_enabled  = var.cron_enabled
 
+  # Optional custom domain for the sync Worker
+  sync_subdomain     = var.sync_subdomain
+  cloudflare_zone_id = var.cloudflare_zone_id
+
   # Dashboard worker
   dashboard_cron_schedule = var.dashboard_cron_schedule
   dashboard_cron_enabled  = var.dashboard_cron_enabled
@@ -60,6 +64,10 @@ output "prefix" {
 
 output "sync_worker_name" {
   value = module.fluxtube.sync_worker_name
+}
+
+output "sync_domain" {
+  value = module.fluxtube.sync_domain
 }
 
 output "dashboard_worker_name" {

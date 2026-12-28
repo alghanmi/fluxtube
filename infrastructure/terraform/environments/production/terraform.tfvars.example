@@ -28,6 +28,11 @@ history_window   = 10
 cron_schedule = "*/30 * * * *"
 cron_enabled  = true
 
+# Optional: serve POST /sync and GET /audit on <sync_subdomain>.<your zone> as
+# well as on workers.dev. One label, no dots. The zone's name is read from its ID.
+# sync_subdomain     = "fluxtube-sync"
+# cloudflare_zone_id = "0123456789abcdef0123456789abcdef"
+
 # ── Dashboard worker ────────────────────────────────────────────────────────
 dashboard_cron_schedule = "15 4 * * *"
 dashboard_cron_enabled  = true
