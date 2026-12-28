@@ -12,20 +12,15 @@
   "scripts": {
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint",
+    "lint": "oxlint --report-unused-disable-directives",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "docs:check": "bash scripts/docs-check.sh"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@typescript-eslint/eslint-plugin": "^8.77.0",
-    "@typescript-eslint/parser": "^8.77.0",
-    "eslint": "^10.17.0",
+    "oxlint": "^1.99.0",
     "prettier": "^3.10.3",
-    "prettier-plugin-astro": "^1.1.2",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.77.0"
+    "prettier-plugin-astro": "^1.1.2"
   },
   "pnpm": {
     "overrides": {

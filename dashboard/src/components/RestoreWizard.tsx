@@ -64,7 +64,7 @@ export function RestoreWizard(props: {
   // on mount so the wizard opens on Preview.
   useEffect(() => {
     if (initialFilename) void openPreview(initialFilename);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, []);
 
   async function openPreview(filename: string): Promise<void> {

@@ -13,7 +13,6 @@
     "check": "astro sync && tsc --noEmit --runExternalCode",
     "astro": "astro",
     "typecheck": "astro sync && tsc --noEmit --runExternalCode",
-    "lint": "echo 'typecheck covers it'",
     "test": "vitest run",
     "test:watch": "vitest"
   },

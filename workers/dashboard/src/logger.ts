@@ -53,7 +53,7 @@ export function createLogger(level: LogLevel, sink?: LogSink): Logger {
     } else {
       // Structured info/debug output — the project's only sanctioned use of
       // console.log. All other call sites should go through this logger.
-      // eslint-disable-next-line no-console
+      // oxlint-disable-next-line no-console
       console.log(line);
     }
     if (sink !== undefined) {

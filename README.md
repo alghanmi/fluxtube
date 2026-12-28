@@ -78,7 +78,7 @@ Root scripts, which run across every workspace:
 | ------------------- | ----------------------------------------------------------------------- |
 | `pnpm test`         | vitest in every workspace (`@cloudflare/vitest-plugin` for the Workers) |
 | `pnpm typecheck`    | `tsc --noEmit` in every workspace                                       |
-| `pnpm lint`         | ESLint in every workspace                                               |
+| `pnpm lint`         | oxlint over the whole repository                                        |
 | `pnpm format`       | Prettier `--write`                                                      |
 | `pnpm format:check` | Prettier `--check`, as CI runs it                                       |
 | `pnpm docs:check`   | Fail if this README misses a root script or has a broken link           |

@@ -15,14 +15,7 @@ updates:
     groups:
       minor-and-patch:
         update-types: ['minor', 'patch']
-      # Majors of these move together, in one pull request.
-      typescript-eslint:
-        patterns:
-          - '@typescript-eslint/*'
-    # Every workspace is on TypeScript 7. The root stays on 6 because
-    # typescript-eslint loads it and refuses to start on 7 (its peer range
-    # is <6.1.0). Move the root when typescript-eslint accepts 7 (#107).
-    # Later majors also need a dedicated PR across all workspaces.
+    # A TypeScript major needs its own pull request across every workspace.
     ignore:
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']

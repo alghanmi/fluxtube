@@ -12,8 +12,7 @@
     "preview": "astro preview",
     "check": "astro sync && tsc --noEmit --runExternalCode",
     "astro": "astro",
-    "typecheck": "astro sync && tsc --noEmit --runExternalCode",
-    "lint": "echo 'typecheck covers it'"
+    "typecheck": "astro sync && tsc --noEmit --runExternalCode"
   },
   "dependencies": {
     "@astrojs/mdx": "^8.2.1",

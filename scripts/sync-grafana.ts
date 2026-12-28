@@ -102,14 +102,15 @@ async function resolvePrometheusDatasourceUid(baseUrl: string, token: string): P
   const res = await grafana(baseUrl, token, 'GET', '/api/datasources');
   const list = (await res.json()) as Datasource[];
   const candidates = list.filter((d) => d.type === 'prometheus');
+  const [first, ...others] = candidates;
 
-  if (candidates.length === 0) {
+  if (!first) {
     throw new Error(
       'No Prometheus datasource found. Create one in Grafana → Connections → Add new connection → Prometheus.',
     );
   }
-  if (candidates.length === 1) {
-    return candidates[0]!.uid;
+  if (others.length === 0) {
+    return first.uid;
   }
 
   // Grafana Cloud auto-provisions two Prometheus DS — the primary
@@ -117,9 +118,9 @@ async function resolvePrometheusDatasourceUid(baseUrl: string, token: string): P
   // `grafanacloud-usage` for billing telemetry. The default flag is the
   // canonical discriminator; isDefault=true is what `${DS_PROMETHEUS}`
   // would resolve to in a dashboard view too.
-  const defaults = candidates.filter((d) => d.isDefault);
-  if (defaults.length === 1) {
-    return defaults[0]!.uid;
+  const [primary, ...otherDefaults] = candidates.filter((d) => d.isDefault);
+  if (primary && otherDefaults.length === 0) {
+    return primary.uid;
   }
 
   const names = candidates
@@ -350,7 +351,7 @@ function substituteDatasource(value: unknown, uid: string): unknown {
 }
 
 function log(line: string): void {
-  // eslint-disable-next-line no-console
+  // oxlint-disable-next-line no-console
   console.log(line);
 }
 
