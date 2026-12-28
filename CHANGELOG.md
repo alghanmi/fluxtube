@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/alghanmi/fluxtube/compare/v1.5.0...v1.5.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* say the Miniflux token is missing after a restore ([#294](https://github.com/alghanmi/fluxtube/issues/294)) ([f65dfeb](https://github.com/alghanmi/fluxtube/commit/f65dfebeacf0f9a4b79467d31b171d38b6f5ca09))
+
 ## [1.5.0](https://github.com/alghanmi/fluxtube/compare/v1.4.2...v1.5.0) (2026-12-28)
 
 
