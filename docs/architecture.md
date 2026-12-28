@@ -353,7 +353,7 @@ The decision was three things:
 2. **The data model fits D1 better than DynamoDB.** "Does any row exist for entry X across all playlists?" is a one-line SQL query in D1 and requires a GSI in DynamoDB.
 3. **No cold start on cron.** V8 isolates start in microseconds. Every cron tick is fast.
 
-The Workers free tier's 10ms CPU limit is irrelevant here — almost all wall time is `fetch()` I/O, which doesn't count against CPU. If profiling ever shows CPU pressure, $5/mo Workers Paid lifts it to 30s.
+Everything here has to run on free tiers. Most of a run is spent waiting on `fetch()`, which does not count as CPU time, but parsing the responses does, and Workers Free allows 10 ms of CPU per invocation. A sync run can go over that. Cloudflare tolerates some overrun, but does not promise to, so CPU time is worth reducing: fetch less, parse less, and do less per run.
 
 ---
 
