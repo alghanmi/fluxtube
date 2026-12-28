@@ -206,6 +206,20 @@ describe('loadRuntimeConfig — D1-mode (admin_passkey populated) — THE fallba
     );
   });
 
+  it('asks for the Miniflux token, not the keychain, after a restore left it empty', async () => {
+    await seedPasskey();
+    await seedMinifluxInstance('https://a.example', 'tok');
+    await db
+      .prepare(
+        "UPDATE miniflux_instances SET api_token_ct = '', api_token_iv = '', api_token_kv = 0",
+      )
+      .run();
+
+    await expect(loadRuntimeConfig(baseEnv({ D1_KEYCHAIN: KEYCHAIN_JSON }))).rejects.toThrow(
+      /has no API token/,
+    );
+  });
+
   it('throws when config.youtube_refresh_token is not set', async () => {
     await seedPasskey();
     await seedMinifluxInstance('https://a.example', 'tok');

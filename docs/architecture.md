@@ -194,7 +194,7 @@ The full runbook, including what to do if rotation reports failures, is in [encr
 - **Object key** — `fluxtube-state_YYYY-MM-DD_HH-MM-SS.json` (UTC).
 - **Payload** — zod-validated on write AND read. Schema version 1 includes `miniflux_instances` (URLs only; **api tokens excluded**), `mappings`, `mapping_history`, and non-sensitive `config` rows.
 - **Explicit exclusions** — `admin_passkey` (WebAuthn state corruption risk on restore), `config.youtube_refresh_token` (ephemeral; re-auth via the dashboard), `miniflux_instances.api_token_*` (re-prompt on restore, symmetric with YouTube).
-- **Restore** — `POST /api/backup/restore/:filename` runs a D1 transaction: wipe replaceable tables → re-insert from payload → resolve foreign-key IDs → commit. The UI then walks the operator through re-supplying every Miniflux + YouTube token.
+- **Restore** — `POST /api/backup/restore/:filename` wipes the mappings and Miniflux instances and re-inserts them from the payload. It is not one transaction; if it stops partway, run it again from the same backup. The `queue` table is not in the backup: the next sync finds the videos already in each playlist and tracks them again, without adding them twice. The UI then walks the operator through re-supplying every Miniflux + YouTube token.
 - **Metrics** — `fluxtube_backup_runs_total{outcome}`, `fluxtube_backup_last_success_seconds`, `fluxtube_backup_size_bytes` ship via the same OTLP path as the sync Worker's metrics.
 
 ### Dashboard Worker route surface

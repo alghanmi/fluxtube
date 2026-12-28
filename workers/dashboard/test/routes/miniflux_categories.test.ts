@@ -99,6 +99,27 @@ describe('GET /api/miniflux/categories', () => {
     expect(res.status).toBe(500);
   });
 
+  it('409 api_token_missing when a restore left the token empty', async () => {
+    const id = await seedInstance('https://home.example', 'tkn');
+    await db
+      .prepare(
+        "UPDATE miniflux_instances SET api_token_ct = '', api_token_iv = '', api_token_kv = 0",
+      )
+      .run();
+    const stub = vi.fn();
+    vi.stubGlobal('fetch', stub);
+    const res = await app.fetch(
+      new Request(`http://d.test/api/miniflux/categories?instance_id=${id}`, {
+        headers: { Cookie: await sessionCookie() },
+      }),
+      testEnv(),
+      {} as ExecutionContext,
+    );
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe('api_token_missing');
+    expect(stub).not.toHaveBeenCalled();
+  });
+
   it('proxies decrypted api_token and returns categories on 200', async () => {
     const id = await seedInstance('https://home.example', 'super-secret-tkn');
     const stub = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
