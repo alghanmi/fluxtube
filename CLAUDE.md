@@ -237,6 +237,7 @@ Real account and resource IDs, Worker secrets, the deploy pipeline, the secrets 
 
 Out of scope; will be rejected without a new requirements discussion:
 
+- **Anything that needs a paid plan.** FluxTube must run completely on free tiers. This is a cardinal rule: never design for or suggest a paid plan. When a free limit gets close, measure it and make FluxTube do less work
 - Downloading videos, replacing YouTube's offline feature, uploading or modifying videos
 - Multi-user support within a single instance (multi-instance IS supported via a distinct `var.instance_id` per deployment)
 - Custom alert channels beyond Healthchecks.io and Grafana
