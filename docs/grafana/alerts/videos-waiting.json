@@ -1,0 +1,48 @@
+{
+  "uid": "fluxtube-videos-waiting",
+  "title": "FluxTube — new videos keep waiting",
+  "condition": "B",
+  "data": [
+    {
+      "refId": "A",
+      "datasourceUid": "${DS_PROMETHEUS}",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 10800,
+        "to": 0
+      },
+      "model": {
+        "refId": "A",
+        "expr": "min by (instance_id) (min_over_time(fluxtube_items_deferred{trigger=\"scheduled\"}[3h])) and on (instance_id) (sum by (instance_id) (count_over_time(fluxtube_items_deferred{trigger=\"scheduled\"}[3h])) >= 4)",
+        "instant": true
+      }
+    },
+    {
+      "refId": "B",
+      "datasourceUid": "-100",
+      "queryType": "",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "model": {
+        "refId": "B",
+        "type": "math",
+        "expression": "$A > 0"
+      }
+    }
+  ],
+  "noDataState": "OK",
+  "execErrState": "Error",
+  "for": "15m",
+  "annotations": {
+    "summary": "Every scheduled sync run in the last 3 hours left new videos for the next run.",
+    "description": "A run may make only so many external requests (`EXTERNAL_REQUEST_LIMIT`, default 50), so new videos past that point stay unread and wait: `fluxtube_items_deferred` counts them. That is normal for a run or two after a burst. This rule uses the smallest value in the window, so it fires only when every scheduled run in 3 hours left something waiting. Nothing is lost while it fires. Causes: (1) a large import: a run adds about 40 videos, so more than roughly 240 at once take over 3 hours; the value falls from run to run and the alert clears by itself; (2) a playlist too large to list within the limit, so its new videos wait on every run: the value does not fall and Loki has `request_budget_deferred`; when nothing else was added either, the pairs-skipped rule fires too. Remove watched videos from that playlist, or raise `EXTERNAL_REQUEST_LIMIT` if the Workers plan allows more requests. Check `{app=\"fluxtube\"} |~ \"entries_deferred|request_budget_deferred\"`. The rule needs at least 4 runs in the window, so a new instance is not flagged on its first runs; an instance that stopped reporting is covered by the missed-runs rule. The numbers assume the default `*/30 * * * *` schedule, which produces 6 runs in 3 hours; widen the window if your `cron_schedule` is slower. An empty result is healthy, so `noDataState` is `OK`."
+  },
+  "labels": {
+    "app": "fluxtube",
+    "severity": "warning",
+    "instance_id": "{{ $labels.instance_id }}"
+  },
+  "isPaused": false
+}
