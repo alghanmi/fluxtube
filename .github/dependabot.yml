@@ -15,15 +15,7 @@ updates:
     groups:
       minor-and-patch:
         update-types: ['minor', 'patch']
-      # Majors of these move together, in one pull request.
-      typescript-eslint:
-        patterns:
-          - '@typescript-eslint/*'
-    # TypeScript major bumps need a coordinated upgrade across every
-    # workspace (root, workers/sync, workers/dashboard, dashboard,
-    # site, scripts) plus a review of tsconfig + libcheck output.
-    # Dedicated PRs for those; weekly Dependabot bumps stay on the
-    # current major.
+    # A TypeScript major needs its own pull request across every workspace.
     ignore:
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']

@@ -43,7 +43,7 @@ See `docs/architecture.md` for the deeper algorithmic dive (Pass 1 / Pass 2, D1 
 Pinned versions — don't drift without explicit instruction:
 
 - **Runtime:** Cloudflare Workers (V8 isolate, not Node.js) — two Workers, one D1 shared, one R2 backups bucket
-- **Language:** TypeScript 6.x in strict mode
+- **Language:** TypeScript 7.x in strict mode. `dashboard` and `site` type-check `.astro` files with plain `tsc` through `@astrojs/ts-content-mapper`; `astro check` does not run on TypeScript 7
 - **State:** Cloudflare D1 (SQLite)
 - **Scheduling:** Cloudflare Cron Triggers (sync `*/30`, dashboard `15 4` for backups)
 - **Monorepo:** pnpm workspaces — `workers/sync`, `workers/dashboard`, `dashboard`, `site`, `scripts`
@@ -57,7 +57,7 @@ Pinned versions — don't drift without explicit instruction:
 - **Testing:** Vitest 5; `@cloudflare/vitest-plugin` runs the Worker tests inside workerd, happy-dom the PWA islands
 - **Fonts:** Fraunces + IBM Plex Mono self-hosted from pinned `@fontsource` packages in `site/` and `dashboard/`; no third-party origin
 - **Formatting:** Prettier (default, 2-space indent, single quotes)
-- **Linting:** ESLint 10 flat config with `typescript-eslint`
+- **Linting:** oxlint over the whole repo (`.oxlintrc.json`). In `.astro` files it reads only the `<script>` blocks
 
 ## Repository Layout
 
@@ -72,7 +72,7 @@ Pinned versions — don't drift without explicit instruction:
 ├── pnpm-workspace.yaml                # workers/*, scripts, site, dashboard
 ├── pnpm-lock.yaml
 ├── tsconfig.base.json
-├── eslint.config.js, .prettierrc, .gitignore
+├── .oxlintrc.json, .prettierrc, .gitignore
 ├── release-please-config.json         # extra-files: workers/sync + workers/dashboard package.json
 ├── .release-please-manifest.json
 ├── .github/
