@@ -34,10 +34,11 @@ resource "cloudflare_worker" "sync" {
     }
   }
 
-  # Matches workers_dev / preview_urls in wrangler.toml. The provider's default
-  # is enabled = false, which would take POST /sync and GET /audit offline.
+  # workers.dev serves POST /sync and GET /audit only while there is no custom
+  # domain to do it. `wrangler deploy` applies `workers_dev` from wrangler.toml
+  # over this, so each deploy writes the `sync_workers_dev` output there first.
   subdomain = {
-    enabled          = true
+    enabled          = var.sync_subdomain == ""
     previews_enabled = false
   }
 }

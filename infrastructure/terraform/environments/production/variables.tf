@@ -42,7 +42,7 @@ variable "cron_enabled" {
 }
 
 variable "sync_subdomain" {
-  description = "Optional single-label name for the sync Worker's operator endpoints, without the zone. Empty = workers.dev only."
+  description = "Optional single-label name for the sync Worker's operator endpoints, without the zone. Replaces the workers.dev address. Empty = workers.dev."
   type        = string
   default     = ""
 }

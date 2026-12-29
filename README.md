@@ -142,7 +142,7 @@ Key rotation is in [`docs/encryption-keychain.md`](./docs/encryption-keychain.md
 
 ### A stable URL for `POST /sync` and `GET /audit` (optional)
 
-Both endpoints are on the sync Worker's `workers.dev` address. To also serve them on a hostname of your own, set two Terraform inputs:
+Both endpoints are on the sync Worker's `workers.dev` address. To serve them on a hostname of your own instead, set two Terraform inputs:
 
 - `sync_subdomain`: one label with no dots, for example `fluxtube-sync`. On the zone `example.com` that gives `fluxtube-sync.example.com`.
 - `cloudflare_zone_id`: the zone's ID. Terraform reads the zone's name from Cloudflare.
@@ -153,7 +153,7 @@ Before you apply:
 - The hostname must be free. Cloudflare refuses one that already has a CNAME record, and creates the DNS record and certificate itself.
 - The hostname will appear in public certificate logs. Both endpoints still require the bearer token.
 
-`terraform output sync_domain` prints the result. The `workers.dev` address keeps working. Leave `routes` out of `wrangler.toml`: Terraform owns the hostname, and a deploy without `routes` doesn't touch it.
+`terraform output sync_domain` prints the result. The `workers.dev` address turns off with the same deploy, so move any caller to the new hostname. To get it back, empty `sync_subdomain` and deploy. Leave `routes` out of `wrangler.toml`: Terraform owns the hostname, and a deploy without `routes` doesn't touch it.
 
 ### Deploying a release
 
@@ -163,7 +163,7 @@ Run these steps in order, for every release:
 flowchart TD
   v["1. Validate: ref is a vX.Y.Z tag on this repo,<br/>version matches, checked-out sha = payload sha"] --> co["2. Check out the tag"]
   co --> tf["3. terraform init + apply"]
-  tf --> out["4. Read names and IDs from terraform output;<br/>write them into both wrangler.toml files"]
+  tf --> out["4. Read names, IDs and sync_workers_dev from terraform output;<br/>write them into the wrangler.toml files"]
   out --> mig["5. wrangler d1 migrations apply --remote"]
   mig --> wd["6. wrangler deploy --name … --keep-vars<br/>--var … --define VERSION for both Workers"]
   wd --> pages["7. Build dashboard/; wrangler pages deploy"]
@@ -171,7 +171,7 @@ flowchart TD
   smoke --> graf["9. Optional: push docs/grafana dashboards + alerts"]
 ```
 
-- **Step 4 is not optional.** `wrangler deploy` re-uploads bindings from `wrangler.toml`, and the committed D1 UUID, R2 bucket, `SYNC` service target and Worker names are placeholders. Without `--name`, wrangler creates a stray Worker instead of updating yours.
+- **Step 4 is not optional.** `wrangler deploy` re-uploads bindings from `wrangler.toml`, and the committed D1 UUID, R2 bucket, `SYNC` service target and Worker names are placeholders. So is `workers_dev` in the sync one: write the `sync_workers_dev` output there, or the deploy turns the `workers.dev` address back on. Without `--name`, wrangler creates a stray Worker instead of updating yours.
 - **Migrations go before the code** (step 5), so new code never runs against an old schema. They are idempotent, but they are not reversible.
 - **Step 6 passes the vars.** Terraform creates the Workers but sets no vars, bindings or secrets on them. `--keep-vars` keeps a var you stop passing, so delete a retired one in the Cloudflare dashboard.
 - **Terraform owns the cron triggers.** Neither `wrangler.toml` declares `[triggers]`, and the `cron_enabled` / `dashboard_cron_enabled` variables are the kill switches.
