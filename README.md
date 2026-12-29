@@ -1,5 +1,7 @@
 # FluxTube
 
+[![Latest release](https://img.shields.io/github/v/release/alghanmi/fluxtube)](https://github.com/alghanmi/fluxtube/releases/latest)
+
 FluxTube is a pair of Cloudflare Workers. They copy unread YouTube entries from [Miniflux](https://miniflux.app) into YouTube playlists, then mark the Miniflux entries as read once you have watched a video and removed it from the playlist. Since v1.0.0 there is also a passkey-protected dashboard (a PWA) for configuring it at runtime, and nightly backups to R2.
 
 The goal is to keep YouTube as the place you watch (offline downloads, progress synced across devices) without copying RSS-discovered links into a playlist by hand.
