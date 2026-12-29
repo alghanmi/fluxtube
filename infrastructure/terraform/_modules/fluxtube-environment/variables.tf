@@ -52,7 +52,7 @@ variable "cron_enabled" {
 }
 
 variable "sync_subdomain" {
-  description = "Optional name for the sync Worker's operator endpoints, without the zone (e.g. \"fluxtube-sync\" → \"fluxtube-sync.example.com\"). Empty = workers.dev only."
+  description = "Optional name for the sync Worker's operator endpoints, without the zone (e.g. \"fluxtube-sync\" → \"fluxtube-sync.example.com\"). Replaces the workers.dev address. Empty = workers.dev."
   type        = string
   default     = ""
 

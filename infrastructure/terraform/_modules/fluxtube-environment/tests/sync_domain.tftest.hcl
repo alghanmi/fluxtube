@@ -20,6 +20,11 @@ run "off_by_default" {
     condition     = output.sync_domain == null && length(cloudflare_workers_custom_domain.sync) == 0 && length(data.cloudflare_zone.sync) == 0
     error_message = "No custom domain may exist unless sync_subdomain is set."
   }
+
+  assert {
+    condition     = output.sync_workers_dev
+    error_message = "Without a custom domain, workers.dev is the only way to reach POST /sync and GET /audit."
+  }
 }
 
 run "a_zone_id_alone_changes_nothing" {
@@ -50,8 +55,8 @@ run "hostname_uses_the_zone_name_from_cloudflare" {
   }
 
   assert {
-    condition     = cloudflare_worker.sync.subdomain.enabled
-    error_message = "workers.dev must stay on, or callers of the old URL break."
+    condition     = !output.sync_workers_dev && !cloudflare_worker.sync.subdomain.previews_enabled
+    error_message = "workers.dev must be off once the custom domain serves the endpoints."
   }
 }
 

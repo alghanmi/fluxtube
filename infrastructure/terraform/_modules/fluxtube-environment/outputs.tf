@@ -18,6 +18,11 @@ output "sync_domain" {
   value       = one(cloudflare_workers_custom_domain.sync[*].hostname)
 }
 
+output "sync_workers_dev" {
+  description = "Whether the sync Worker answers on workers.dev. Write it to `workers_dev` in workers/sync/wrangler.toml before each `wrangler deploy`."
+  value       = cloudflare_worker.sync.subdomain.enabled
+}
+
 output "dashboard_worker_name" {
   description = "Name of the deployed dashboard Worker."
   value       = cloudflare_worker.dashboard.name

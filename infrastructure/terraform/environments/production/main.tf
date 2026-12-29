@@ -70,6 +70,10 @@ output "sync_domain" {
   value = module.fluxtube.sync_domain
 }
 
+output "sync_workers_dev" {
+  value = module.fluxtube.sync_workers_dev
+}
+
 output "dashboard_worker_name" {
   value = module.fluxtube.dashboard_worker_name
 }
