@@ -15,12 +15,12 @@
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.2.1",
-    "hono": "^5.0.5",
+    "hono": "^5.0.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.2",
-    "@cloudflare/workers-types": "^5.20261223.1",
+    "@cloudflare/workers-types": "^5.20261225.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "~5.1.2",
